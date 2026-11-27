@@ -89,6 +89,7 @@ def run_task(cfg: dict, task: dict, bg: dict = None) -> dict:
         p_rigid_dc_mw=round(rigid_dc["p_rigid"], 3),
         rigid_binding_dc=hr.binding(float(h[rigid_dc["hour"]])),
         rigid_binding_hour=rigid_dc["hour"],
+        base_violation=bool(hr.base_violation),
     )
 
     # 第 2 步：交流修正（可选）

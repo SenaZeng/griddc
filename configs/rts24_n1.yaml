@@ -1,0 +1,40 @@
+# N-1 实验：与 rts24_base 相同，但直流裕度里加入 N-1 校核
+name: rts24_n1
+
+network:
+  case: case24_ieee_rts     # pandapower 内置算例名
+  load_scale: 1.0           # 背景负荷整体放大系数（用来把算例"压紧"）
+  rating_scale: 1.0         # 线路/变压器限额缩放系数
+  reserve_margin: 0.0       # 发电备用率；0.15 表示保留 15% 备用
+  q_derate: true            # 按峰值无功下调支路有功限额（修正直流潮流看不到无功的问题）
+
+n1:
+  enabled: true             # 是否加入 N-1 校核（任意一条支路断开后仍不越限）
+  rating_scale: 1.1         # 事故后允许的限额相对正常限额的倍数（待对照 RTS 原始的事故限额核对）
+
+# 任务 = 一条母线 × 一种发电规则；每个任务内部再遍历 eps/phi/rho/deadline_h 的全部组合
+grid:
+  buses: all                # all，或母线编号列表，如 [2, 5, 13]
+  dispatch: [proportional, redispatch]
+                            # 发电跟随规则。proportional：各电厂按装机比例平摊；
+                            # redispatch：调度员可自由安排出力，只要不越限
+  eps: [0.0025, 0.005, 0.01]  # 年度可推迟电量占比（与杜克研究的三档对齐）
+  phi: [0.3]                # 可推迟任务占额定功率的比例
+  rho: [0.1]                # 补算余量：可用于补算的备用算力比例
+  deadline_h: [24]          # 任务最长可推迟小时数
+
+ac:
+  correct: true             # 是否把直流裕度修正为交流可行的裕度
+  n_levels: 6               # 在几个负荷水平上做二分法修正，其余插值
+  bisect_tol_mw: 2.0        # 二分法精度
+  safety_margin: 0.02       # 修正后再留 2% 余量，弥补插值误差
+  n_hours: 6                # 最终抽查最紧张的若干小时
+  dc_power_factor: 0.98     # 数据中心功率因数
+  line_limit_pct: 100.0
+  check_voltage: true       # 是否把电压越限也算作不合格；false 则只看线路和变压器负载率
+  vm_min: 0.95
+  vm_max: 1.05
+
+paths:
+  cache: cache              # 背景状态缓存目录
+  results: results          # 结果目录

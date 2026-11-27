@@ -27,6 +27,8 @@ class Headroom:
     """某条母线、某种发电规则下的小时裕度计算器。
 
     因为背景负荷按同一条曲线 h(t) 缩放，裕度只取决于负荷水平 h，记作 U(h)。
+    网络约束统一写成 |M × 节点注入| <= F，其中 M 的每一行对应
+    "某种运行状态（正常，或某条支路断开）下某条支路的潮流"。
     """
 
     def __init__(self, bg: dict, bus: int, dispatch: str = "proportional", reserve_margin: float = 0.0):
@@ -34,41 +36,50 @@ class Headroom:
             raise ValueError(f"未知的发电规则 {dispatch}，可选 {DISPATCH_RULES}")
         self.bg, self.bus, self.dispatch = bg, bus, dispatch
         self.col = _bus_col(bg, bus)
-        self.F = bg["limits"]
-        self.fin = np.isfinite(self.F)
+        fin = np.isfinite(bg["cons_F"])
+        self.M = bg["cons_M"][fin]
+        self.F = bg["cons_F"][fin]
+        self.names = bg["cons_names"][fin]
         self.load_tot = float(bg["load_peak"].sum())
         self.cap_avail = float(bg["gen_cap_total"]) / (1.0 + reserve_margin)
-        ptdf = bg["ptdf"]
-        self.a_b = ptdf[:, self.col]              # 该母线注入 1 MW 对各支路潮流的影响
-        self.fl = ptdf @ bg["load_peak"]          # 峰值负荷对各支路潮流的影响
+        self.a_b = self.M[:, self.col]            # 该母线注入 1 MW 对各约束行潮流的影响
+        self.fl = self.M @ bg["load_peak"]        # 峰值负荷对各约束行潮流的影响
+        self.base_violation = False               # 不接数据中心时是否已有越限
         if dispatch == "proportional":
-            e = np.zeros(ptdf.shape[1])
+            e = np.zeros(self.M.shape[1])
             e[self.col] = 1.0
-            self.sens = ptdf @ (bg["share"] - e)
+            self.sens = self.M @ (bg["share"] - e)
+            self.f0p = self.M @ (bg["share"] * self.load_tot - bg["load_peak"])
+            if np.any(np.abs(self.f0p) > self.F + 1e-6):
+                self.base_violation = True
         else:
             self.gcols = np.where(bg["gen_cap"] > 0)[0]
             self.gcap = bg["gen_cap"][self.gcols]
-            self.A_g = ptdf[:, self.gcols]
+            self.A_g = self.M[:, self.gcols]
             self._build_lp()
 
     # ---------- proportional：解析公式 ----------
-    def _u_proportional(self, h: np.ndarray):
+    def _ub_rows(self, h: np.ndarray) -> np.ndarray:
+        """每个负荷水平、每条约束行给出的功率上限（小时数 × 约束行数）。"""
         s, F = self.sens, self.F
-        f0 = np.outer(h, self.bg["f0_peak"])
-        if np.any(np.abs(f0) > F + 1e-6):
-            raise ValueError("背景状态本身已越限，请检查 load_scale / rating_scale")
+        f0 = np.outer(h, self.f0p)
         with np.errstate(divide="ignore", invalid="ignore"):
             ub = np.where(s > TOL, (F - f0) / s, np.where(s < -TOL, (-F - f0) / s, np.inf))
-        ub = np.where(np.isfinite(ub), ub, np.inf)
-        u_adq = self.cap_avail - h * self.load_tot
-        return np.minimum(ub.min(axis=1), u_adq)
+        return np.where(np.isfinite(ub), ub, np.inf)
+
+    def _u_proportional(self, h: np.ndarray):
+        out = np.empty(len(h))
+        for i in range(0, len(h), 500):  # 分块计算，约束行多时节省内存
+            hh = h[i : i + 500]
+            out[i : i + 500] = np.minimum(self._ub_rows(hh).min(axis=1), self.cap_avail - hh * self.load_tot)
+        return np.maximum(out, 0.0)
 
     # ---------- redispatch：每个负荷水平解一个小线性规划 ----------
     def _build_lp(self):
         ng = len(self.gcols)
-        A_g, a_b = self.A_g[self.fin], self.a_b[self.fin]
+        A_g, a_b = self.A_g, self.a_b
         # 变量 x = [各发电母线出力 g, 数据中心功率 p]
-        # 支路潮流 = A_g g - h*fl - a_b p，要求绝对值不超过限额
+        # 约束行潮流 = A_g g - h*fl - a_b p，要求绝对值不超过限额
         self._A_ub = np.vstack([
             np.hstack([A_g, -a_b[:, None]]),
             np.hstack([-A_g, a_b[:, None]]),
@@ -80,15 +91,11 @@ class Headroom:
         self._cost[-1] = -1.0
 
     def _b_ub(self, h: float):
-        F, fl = self.F[self.fin], self.fl[self.fin]
-        return np.concatenate([F + h * fl, F - h * fl, [self.cap_avail]])
+        return np.concatenate([self.F + h * self.fl, self.F - h * self.fl, [self.cap_avail]])
 
     def _solve_max_p(self, h: float):
-        res = linprog(self._cost, A_ub=self._A_ub, b_ub=self._b_ub(h), A_eq=self._A_eq,
-                      b_eq=[h * self.load_tot], bounds=self._bounds, method="highs")
-        if res.status != 0:
-            raise RuntimeError(f"负荷水平 h={h:.4f} 下背景状态不可行：{res.message}")
-        return res
+        return linprog(self._cost, A_ub=self._A_ub, b_ub=self._b_ub(h), A_eq=self._A_eq,
+                       b_eq=[h * self.load_tot], bounds=self._bounds, method="highs")
 
     def _u_redispatch(self, h: np.ndarray):
         """U(h) 是 h 的凹的分段线性函数（参数线性规划的性质）。
@@ -100,7 +107,12 @@ class Headroom:
 
         def f(x: float) -> float:
             if x not in cache:
-                cache[x] = float(self._solve_max_p(x).x[-1])
+                res = self._solve_max_p(x)
+                if res.status != 0:      # 不接数据中心时就找不到可行的发电安排
+                    self.base_violation = True
+                    cache[x] = 0.0
+                else:
+                    cache[x] = float(res.x[-1])
             return cache[x]
 
         def refine(lo: float, hi: float, depth: int):
@@ -126,22 +138,20 @@ class Headroom:
 
     def binding(self, h: float) -> str:
         """在负荷水平 h 下，是什么把裕度卡住的。"""
-        names = self.bg["branch_names"]
         if self.dispatch == "proportional":
-            s, F = self.sens, self.F
-            f0 = h * self.bg["f0_peak"]
-            with np.errstate(divide="ignore", invalid="ignore"):
-                ub = np.where(s > TOL, (F - f0) / s, np.where(s < -TOL, (-F - f0) / s, np.inf))
-            ub = np.where(np.isfinite(ub), ub, np.inf)
+            ub = self._ub_rows(np.array([h]))[0]
             if self.cap_avail - h * self.load_tot <= ub.min():
                 return "generation_adequacy"
-            return str(names[int(ub.argmin())])
+            return str(self.names[int(ub.argmin())])
         res = self._solve_max_p(h)
+        if res.status != 0:
+            return "base_infeasible"
         slack = res.ineqlin.residual
-        nf = int(self.fin.sum())
-        tight = np.where(np.minimum(slack[:nf], slack[nf:2 * nf]) < 1e-5)[0]
+        n = len(self.F)
+        tight = np.where(np.minimum(slack[:n], slack[n : 2 * n]) < 1e-5)[0]
         if len(tight):
-            return "+".join(str(n) for n in names[self.fin][tight])
+            shown = [str(x) for x in self.names[tight][:3]]
+            return "+".join(shown) + (f"+...({len(tight)})" if len(tight) > 3 else "")
         return "generation_adequacy"
 
     def dispatch_at(self, h: float, p: float) -> np.ndarray:
@@ -150,8 +160,7 @@ class Headroom:
             return self.bg["share"] * (h * self.load_tot + p)
         # redispatch：在所有可行的发电安排里，选线路负载率最均衡（最大负载率最小）的那一种
         ng = len(self.gcols)
-        A_g, a_b = self.A_g[self.fin], self.a_b[self.fin]
-        F, fl = self.F[self.fin], self.fl[self.fin]
+        A_g, a_b, F, fl = self.A_g, self.a_b, self.F, self.fl
         const = h * fl + a_b * p                       # 潮流 = A_g g - const
         A_ub = np.vstack([
             np.hstack([A_g, -F[:, None]]),             # 潮流 <= z*F
@@ -165,7 +174,7 @@ class Headroom:
         res = linprog(cost, A_ub=A_ub, b_ub=b_ub, A_eq=A_eq, b_eq=[h * self.load_tot + p], bounds=bounds, method="highs")
         if res.status != 0:
             raise RuntimeError(f"找不到可行的发电安排（h={h:.4f}, p={p:.1f}）")
-        g = np.zeros(self.bg["ptdf"].shape[1])
+        g = np.zeros(self.M.shape[1])
         g[self.gcols] = res.x[:ng]
         return g
 

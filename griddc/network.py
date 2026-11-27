@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import pandapower as pp
 import pandapower.networks as pn
-from pandapower.pypower.idx_brch import RATE_A
+from pandapower.pypower.idx_brch import F_BUS, RATE_A, T_BUS
 from pandapower.pypower.idx_bus import BUS_TYPE, REF
 from pandapower.pypower.makePTDF import makePTDF
 
@@ -63,32 +63,68 @@ def build_background(cfg: dict) -> dict:
     inj_peak = share * load_peak.sum() - load_peak
     f0_peak = ptdf @ inj_peak
 
-    limits = branch[:, RATE_A] * ncfg["rating_scale"]
-    limits[limits <= 0] = np.inf  # 限额为 0 表示原始数据没给限额
+    raw = branch[:, RATE_A] * ncfg["rating_scale"]
+    raw[raw <= 0] = np.inf  # 限额为 0 表示原始数据没给限额
 
     # 无功修正：直流潮流看不到无功，但电缆充电等无功会占用线路容量。
     # 做法：跑一次峰值时刻的交流潮流，取各支路的无功 Q，把有功限额降为 sqrt(F^2 - Q^2)。
+    q = np.zeros_like(raw)
     if ncfg.get("q_derate", False):
         q = _peak_reactive_flows(net, ncfg["load_scale"], float(gen_cap.sum()))
-        fin = np.isfinite(limits)
-        limits[fin] = np.sqrt(np.maximum(limits[fin] ** 2 - q[fin] ** 2, 0.0))
+
+    def derate(f):
+        out = f.copy()
+        fin = np.isfinite(out)
+        out[fin] = np.sqrt(np.maximum(out[fin] ** 2 - q[fin] ** 2, 0.0))
+        return out
+
+    limits = derate(raw)
 
     names = [f"line{i}:{net.line.from_bus[i]}-{net.line.to_bus[i]}" for i in net.line.index]
     names += [f"trafo{i}:{net.trafo.hv_bus[i]}-{net.trafo.lv_bus[i]}" for i in net.trafo.index]
     assert len(names) == len(limits), "支路顺序与预期不符，请检查算例是否含其他支路元件"
+
+    names = np.array(names)
+
+    # 约束矩阵：每一行是"某种运行状态下某条支路的潮流"对节点注入的灵敏度。
+    # 前面若干行是正常状态（N-0）；启用 N-1 后，再为每一种"单条支路断开"追加一组行。
+    cons_M, cons_F, cons_names = [ptdf], [limits], [names]
+    skipped = []
+    n1 = cfg.get("n1", {})
+    if n1.get("enabled", False):
+        fb, tb = branch[:, F_BUS].astype(int), branch[:, T_BUS].astype(int)
+        limits_n1 = derate(raw * n1.get("rating_scale", 1.0))  # 事故后允许的限额
+        for k in range(len(limits)):
+            den = 1.0 - (ptdf[k, fb[k]] - ptdf[k, tb[k]])
+            if abs(den) < 1e-6:
+                skipped.append(str(names[k]))  # 断开后电网解列（唯一联络线），不在 N-1 范围内
+                continue
+            # 支路 k 断开后，其余支路的潮流灵敏度（线路开断分布因子）
+            Pk = ptdf + np.outer((ptdf[:, fb[k]] - ptdf[:, tb[k]]) / den, ptdf[k])
+            keep = np.arange(len(limits)) != k
+            cons_M.append(Pk[keep])
+            cons_F.append(limits_n1[keep])
+            cons_names.append(np.array([f"{n}@out({names[k]})" for n in names[keep]]))
+    cons_M = np.vstack(cons_M)
+    cons_F = np.concatenate(cons_F)
+    cons_names = np.concatenate(cons_names)
 
     return dict(
         h=rts_annual_profile(),
         ptdf=ptdf,
         f0_peak=f0_peak,
         limits=limits,
+        cons_M=cons_M,
+        cons_F=cons_F,
+        cons_names=cons_names,
+        n1_skipped=np.array(skipped, dtype=str),
         share=share,
         load_peak=load_peak,
         gen_cap=gen_cap,
         gen_cap_total=np.array(gen_cap.sum()),
         pp_bus=pp_bus,
         col=col,
-        branch_names=np.array(names),
+        branch_names=names,
     )
 
 

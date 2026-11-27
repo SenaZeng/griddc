@@ -95,3 +95,41 @@ def test_ac_correction_never_exceeds_dc(bg):
     assert np.all(U_ac <= U_dc + 1e-6)
     p = capacity.rigid_capacity(U_ac)["p_rigid"]
     assert chk.spot_check(h, U_ac, np.full(len(h), p))["ac_ok"]
+
+
+# ---------------- N-1 ----------------
+CFG_N1 = tasks.load_config("configs/rts24_n1.yaml")
+
+
+@pytest.fixture(scope="module")
+def bg_n1():
+    return network.build_background(CFG_N1)
+
+
+def test_n1_rows_match_pandapower_dc(bg_n1):
+    """断开线路 3 后，约束矩阵预测的各支路潮流应与 pandapower 把该线路停运后重算的直流潮流一致。"""
+    k = 3
+    net = network.load_net(CFG_N1)
+    kf = net.load.p_mw.sum() / float(bg_n1["gen_cap_total"])
+    net.gen["p_mw"] = net.gen.max_p_mw * kf
+    net.sgen["p_mw"] = net.sgen.max_p_mw * kf
+    net.line.loc[k, "in_service"] = False
+    ref = _dc_flows(net)
+    ref = np.delete(ref, k)  # 去掉被断开的那条
+    names = bg_n1["cons_names"]
+    tag = f"@out({bg_n1['branch_names'][k]})"
+    rows = np.array([str(n).endswith(tag) for n in names])
+    inj = bg_n1["share"] * bg_n1["load_peak"].sum() - bg_n1["load_peak"]
+    pred = bg_n1["cons_M"][rows] @ inj
+    assert rows.sum() == len(ref)
+    assert np.allclose(np.abs(pred), np.abs(ref), atol=1e-4)
+
+
+def test_n1_never_looser_than_n0(bg, bg_n1):
+    """加入 N-1 约束后，裕度只会更小或相等。"""
+    h = np.array([bg["h"].min(), 0.7, 1.0])
+    for rule in capacity.DISPATCH_RULES:
+        for bus in (5, 12, 20):
+            u0 = capacity.Headroom(bg, bus, rule).U(h)
+            u1 = capacity.Headroom(bg_n1, bus, rule).U(h)
+            assert np.all(u1 <= u0 + 1e-5)
