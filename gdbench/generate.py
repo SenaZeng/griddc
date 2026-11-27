@@ -207,7 +207,7 @@ def cand_minphi(phi0, rho, D):
         if f is None or f["value"] < 1.05 * f["rigid"]:
             return None
         P = round(f["rigid"] + 0.6 * (f["value"] - f["rigid"]), 1)
-        s = oracle.flex_lp(f["U"], None, rho, D, None, mode="min_phi", P=P)
+        s = oracle.min_phi(f["U"], P, rho, D)
         if s["status"] != 0 or not (0.02 <= s["phi"] <= phi0 - 0.02):
             return None
         fps = fpm.minphi_fps(model, bus, "A", True, P, rho, D)
@@ -233,7 +233,8 @@ SPECS = [
 ]
 
 
-def search(spec, seed0: int, max_seeds: int = 60):
+def candidates(spec, seed0: int, max_seeds: int = 60):
+    """逐个给出通过题型门禁的候选（电网变体 + 母线）。调用方做完自检后决定是否采用。"""
     ids, horizon, levels, fn = spec
     for k in range(max_seeds):
         seed = seed0 + 1000 * int(ids[0][1:]) + k
@@ -243,9 +244,8 @@ def search(spec, seed0: int, max_seeds: int = 60):
         for bus in buses:
             got = fn(model, int(bus))
             if got:
-                return d, model, vp, got
+                yield d, model, vp, got
         shutil.rmtree(d, ignore_errors=True)
-    return None
 
 
 def jsonable(o):
@@ -272,56 +272,76 @@ def main():
     (out / "tasks").mkdir(parents=True, exist_ok=True)
     (out / "keys").mkdir(parents=True, exist_ok=True)
     summary = []
+    failed = False
     for spec in SPECS:
         ids, horizon, levels, fn = spec
         if a.only and not set(ids) & set(a.only):
             continue
         t0 = time.time()
-        found = search(spec, a.seed0)
-        if not found:
-            print(f"{ids}: 在搜索范围内没有找到满足门禁的变体")
-            summary.append(dict(task=ids, status="not_found"))
+        accepted = None
+        rejected = 0
+        for tmp, model, vp, drafts in candidates(spec, a.seed0):
+            staged = []
+            for tid, level, dr in zip(ids, levels, drafts):
+                stage = Path(tempfile.mkdtemp()) / tid
+                stage.mkdir(parents=True)
+                for name in ("network.json", "generators.csv", "limits.csv", "load_profile.csv"):
+                    shutil.copy(Path(tmp) / name, stage)
+                q = dr["params"]
+                # task.json 只放题面里已经出现的参数，不放难度、题型名称等任何额外信息
+                task = dict(task_id=tid, hours=len(model.h), **{k: v for k, v in q.items() if k not in ("P0",)})
+                if dr["kind"] == "tight_set":
+                    task.pop("P", None)
+                (stage / "task.json").write_text(json.dumps(jsonable(task), ensure_ascii=False, indent=1), encoding="utf-8")
+                (stage / "prompt.md").write_text(prompts.render(dict(task, kind=dr["kind"])), encoding="utf-8")
+                key = dict(task_id=tid, level=level, horizon=horizon, kind=dr["kind"], truth=dr["truth"],
+                           tol_rel=TOL_REL, tol_abs=dr.get("tol_abs", TOL_ABS), unsafe_direction=dr.get("unsafe_direction", "high"),
+                           params=q, variant=vp, hashes=instance.file_hashes(stage))
+                for extra in ("mode", "gap_full", "gap_zero", "rigid", "flex_capacity", "binding_hour", "next_loading"):
+                    if extra in dr:
+                        key[extra] = dr[extra]
+                if dr["kind"] not in ("tight_set", "plan"):
+                    key["fingerprints"] = fpm.separation(dr["truth"], dr["fps"], TOL_REL, key["tol_abs"])
+                    for name, fp in key["fingerprints"].items():
+                        fp["level1"], fp["level2"] = fpm.TAXONOMY.get(name, ("other", name))
+                key["_solution"] = dr.get("_solution")
+                key["selfcheck"] = selfcheck.check(stage, key, oracle.Model(stage))
+                if dr.get("_solution") is not None:
+                    key["reference_plan"] = dict(d=dr["_solution"]["d"], r=dr["_solution"]["r"])
+                if dr["kind"] == "rigid" and q["rule"] == "B":
+                    # 规则 B 的参考机组出力（略低于最优值处取，避免贴边）
+                    m2 = oracle.Model(stage)
+                    hr = oracle.rigid(m2, q["bus"], "B", q["n1"])["hr"]
+                    key["reference_dispatch"] = {g: [x] for g, x in m2.unit_dispatch(hr.dispatch_at(float(m2.h[0]), dr["truth"] * (1 - 1e-7))).items()}
+                staged.append((tid, level, dr, stage, key))
+            if all(k["selfcheck"]["passed"] for *_, k in staged):
+                accepted = staged
+                break
+            rejected += 1  # 自检没过的候选直接丢弃，不写入题库
+            for *_, stage, _k in staged:
+                shutil.rmtree(stage.parent, ignore_errors=True)
+        if accepted is None:
+            print(f"{ids}: 在搜索范围内没有找到既满足门禁又通过自检的变体")
+            summary += [dict(task=t, status="not_found") for t in ids]
+            failed = True
             continue
-        tmp, model, vp, drafts = found
-        for tid, level, dr in zip(ids, levels, drafts):
+        for tid, level, dr, stage, key in accepted:
             tdir = out / "tasks" / tid
             if tdir.exists():
                 shutil.rmtree(tdir)
-            tdir.mkdir(parents=True)
-            for name in ("network.json", "generators.csv", "limits.csv", "load_profile.csv"):
-                shutil.copy(Path(tmp) / name, tdir)
-            q = dr["params"]
-            task = dict(task_id=tid, level=level, horizon=horizon, hours=len(model.h), kind=dr["kind"],
-                        **{k: v for k, v in q.items() if k not in ("P0",)})
-            if dr["kind"] == "tight_set":
-                task.pop("P", None)
-                task["answer_mode"] = dr["mode"]
-            (tdir / "task.json").write_text(json.dumps(jsonable(task), ensure_ascii=False, indent=1), encoding="utf-8")
-            (tdir / "prompt.md").write_text(prompts.render(task), encoding="utf-8")
-            key = dict(task_id=tid, level=level, horizon=horizon, kind=dr["kind"], truth=dr["truth"],
-                       tol_rel=TOL_REL, tol_abs=dr.get("tol_abs", TOL_ABS), unsafe_direction=dr.get("unsafe_direction", "high"),
-                       params=q, variant=vp, hashes=instance.file_hashes(tdir))
-            for extra in ("mode", "gap_full", "gap_zero", "rigid", "flex_capacity", "binding_hour", "next_loading"):
-                if extra in dr:
-                    key[extra] = dr[extra]
-            if dr["kind"] not in ("tight_set", "plan"):
-                key["fingerprints"] = fpm.separation(dr["truth"], dr["fps"], TOL_REL, key["tol_abs"])
-            key["_solution"] = dr.get("_solution")
-            m2 = oracle.Model(tdir)
-            key["selfcheck"] = selfcheck.check(tdir, key, m2)
-            if dr.get("_solution") is not None:
-                key["reference_plan"] = dict(d=dr["_solution"]["d"], r=dr["_solution"]["r"])
+            shutil.copytree(stage, tdir)
             (out / "keys" / f"{tid}.json").write_text(json.dumps(jsonable(key), ensure_ascii=False, indent=1), encoding="utf-8")
-            ok = key["selfcheck"]["passed"]
-            tr = dr["truth"] if not isinstance(dr["truth"], list) else f"{len(dr['truth'])} 个约束"
-            print(f"{tid} [{level} {horizon}] 母线 {q['bus']} 答案 {tr if isinstance(tr, str) else round(tr, 4)} 自检 {'通过' if ok else '未通过'} 种子 {vp['seed']} 用时 {time.time() - t0:.0f}s")
-            summary.append(dict(task=tid, status="ok" if ok else "selfcheck_failed"))
-        shutil.rmtree(tmp, ignore_errors=True)
+            q, vp = dr["params"], key["variant"]
+            tr = f"{len(dr['truth'])} 个约束" if isinstance(dr["truth"], list) else round(dr["truth"], 4)
+            print(f"{tid} [{level} {horizon}] 母线 {q['bus']} 答案 {tr} 自检通过 种子 {vp['seed']} 丢弃候选 {rejected} 个 用时 {time.time() - t0:.0f}s")
+            summary.append(dict(task=tid, status="ok", rejected_candidates=rejected))
     import pandapower, scipy
     meta = dict(seed0=a.seed0, tol_rel=TOL_REL, tol_abs=TOL_ABS, tight_threshold=oracle.TIGHT, min_separation=SEP,
                 versions=dict(pandapower=pandapower.__version__, scipy=scipy.__version__, numpy=np.__version__),
                 tasks=summary)
     (out / "generation_summary.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+    if failed:
+        raise SystemExit("有题目没有生成成功，题库不完整")
 
 
 if __name__ == "__main__":

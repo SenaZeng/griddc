@@ -160,22 +160,91 @@ def test_rule_b_dispatch_checks(week):
     assert any(x["type"] == "gen_bound" for x in v.check_operation(bus, np.full(T, P), "B", False, dispatch=bad)["violations"])
 
 
+# ---------- 校验器：不合法的输入一律拒绝 ----------
+BAD_SERIES = [
+    ("NaN", [float("nan")] * 10),
+    ("无穷大", [float("inf")] * 10),
+    ("null", None),
+    ("含 null 元素", [1.0, None] + [0.0] * 8),
+    ("字符串", "abc"),
+    ("含字符串元素", ["1 MW"] + [0.0] * 9),
+    ("二维数组", [[0.0] * 10, [0.0] * 10]),
+    ("长度不对", [0.0] * 9),
+    ("字典", {"a": 1}),
+    ("布尔数组", [True] * 10),
+]
+
+
+@pytest.mark.parametrize("name,bad", BAD_SERIES)
+def test_check_schedule_rejects_bad_input(name, bad):
+    good = [0.0] * 10
+    assert Verifier.check_schedule(100.0, bad, good, 0.3, 0.15, 4) != []
+    assert Verifier.check_schedule(100.0, good, bad, 0.3, 0.15, 4) != []
+
+
+def test_check_schedule_rejects_bad_P():
+    good = [0.0] * 10
+    for P in (float("nan"), float("inf"), None, "100", True):
+        assert Verifier.check_schedule(P, good, good, 0.3, 0.15, 4) != []
+
+
+def test_plan_with_bad_input_is_not_counted_as_feasible(week):
+    T = len(week["d"])
+    key = dict(truth=week["best"], gap_full=0.01, gap_zero=0.10,
+               params=dict(bus=week["bus"], P=week["P"], n1=True, phi=PHI, rho=RHO, D=D))
+    for bad in ([float("nan")] * T, [0.0] * (T - 1), None, "x", [[0.0] * T]):
+        ck = week["v"].check_plan(week["bus"], week["P"], bad, [0.0] * T, True, PHI, RHO, D)
+        assert not ck["feasible"] and ck["bad_input"]
+        g = grade.grade_plan(week["dir"], dict(d=bad, r=[0.0] * T), key)
+        assert g["status"] == "bad_input" and not g["correct"] and "feasible" not in g
+    assert grade.grade_plan(week["dir"], dict(d=[0.0] * T), key)["status"] == "bad_input"   # 缺字段
+    assert grade.grade_file(week["dir"], dict(key, kind="plan"), "not a dict")["status"] == "bad_input"
+
+
+def test_check_operation_rejects_bad_input(week):
+    v, bus = week["v"], week["bus"]
+    T = len(v.h)
+    for bad in ([float("nan")] * T, [0.0] * (T + 1), None, [-5.0] * T):
+        assert not v.check_operation(bus, bad, "A", False)["feasible"]
+    assert not v.check_operation(bus, [10.0] * T, "B", False, dispatch=None)["feasible"]
+    assert not v.check_operation(bus, [10.0] * T, "B", False, dispatch={"no_such_gen": [1.0] * T})["feasible"]
+    assert not v.check_operation(bus, [10.0] * T, "B", False, dispatch={g: [float("nan")] * T for g in v.gens})["feasible"]
+    assert not v.check_operation(bus, [10.0] * T, "B", False, dispatch={})["feasible"]   # 缺少机组
+
+
+# ---------- oracle：两阶段求解不改变主目标 ----------
+def test_two_stage_keeps_main_objective(week):
+    U = week["U"]
+    s1 = oracle.flex_lp(U, PHI, RHO, D, None, mode="max_P", main_only=True)
+    two = oracle.max_flexible(U, PHI, RHO, D)
+    assert two["P"] == pytest.approx(s1["P"], rel=1e-12)
+    assert two["deferred_mwh"] <= s1["deferred_mwh"] + 1e-6      # 第二阶段只会让推迟电量更少
+    assert oracle.flex_lp(U, PHI, RHO, D, None, mode="min_defer", P=two["P"] * 1.001)["status"] == 2   # 明确不可行
+
+
 # ---------- 判分 ----------
 KEY = dict(truth=200.0, tol_rel=0.005, tol_abs=0.1, unsafe_direction="high",
-           fingerprints={"E1_a": dict(value=260.0, distinct=True), "E1_b": dict(value=260.5, distinct=True),
-                         "E4_x": dict(value=150.0, distinct=True), "E8_y": dict(value=150.2, distinct=True),
-                         "E2_z": dict(value=200.0, distinct=False)})
+           fingerprints={"E1_slack_takes_increment": dict(value=260.0, distinct=True),
+                         "E1_file_dispatch_slack": dict(value=260.5, distinct=True),
+                         "E4_n1_normal_limits": dict(value=150.0, distinct=True),
+                         "E8_no_deadline": dict(value=150.2, distinct=True),
+                         "E8_no_rho": dict(value=170.0, distinct=True),
+                         "E8_no_budget": dict(value=170.3, distinct=True),
+                         "E2_no_generation_limit": dict(value=200.0, distinct=False)})
 
 
 def test_grade_numeric():
     assert grade.grade_numeric(200.9, KEY)["correct"]
     g = grade.grade_numeric(230.0, KEY)
-    assert not g["correct"] and g["unsafe"] and g["fingerprint_match"] == "unknown"
-    g = grade.grade_numeric(260.2, KEY)       # 同一类错误的两个变体同时命中，仍算唯一
-    assert g["fingerprint_match"] == "unique" and g["suspected_error"] == "E1"
-    g = grade.grade_numeric(150.1, KEY)       # 两类不同的错误同时命中，标为多重匹配
-    assert g["fingerprint_match"] == "multiple" and g["conservative"]
-    assert grade.grade_numeric("abc", KEY)["status"] == "no_answer"
+    assert not g["correct"] and g["unsafe"] and g["fingerprint_match"] == "unknown" and g["evidence"] == "none"
+    g = grade.grade_numeric(260.2, KEY)       # 两个二级类别，同属"发电规则"一级类别
+    assert g["fingerprint_match"] == "level1_only" and g["error_level1"] == ["dispatch_rule"]
+    g = grade.grade_numeric(170.1, KEY)       # 同属"柔性约束遗漏"
+    assert g["fingerprint_match"] == "level1_only" and len(g["error_level2"]) == 2
+    g = grade.grade_numeric(150.1, KEY)       # 跨一级类别，标为多重匹配
+    assert g["fingerprint_match"] == "multiple" and g["conservative"] and g["evidence"] == "numeric_match"
+    for bad in ("abc", None, float("nan"), float("inf"), True, [200.0], "200"):
+        assert grade.grade_numeric(bad, KEY)["status"] == "bad_input"
 
 
 def test_unsafe_direction_reversed_for_min_phi():
@@ -183,6 +252,38 @@ def test_unsafe_direction_reversed_for_min_phi():
     assert grade.grade_numeric(0.05, key)["unsafe"]          # 少签了柔性条款，不安全
     assert grade.grade_numeric(0.20, key)["conservative"]
     assert grade.grade_numeric(0.1015, key)["correct"]
+
+
+def test_rule_b_answer_needs_feasible_dispatch(week):
+    """规则 B 的容量题：数值对但没交出力、或出力不合规，都不算对。"""
+    m, v, bus = week["m"], week["v"], week["bus"]
+    import tempfile
+    vp = generate.variant_params(13026)
+    net, limits = instance.make_variant(**vp)
+    d = tempfile.mkdtemp()
+    instance.write_instance(d, net, limits, instance.horizon_profile("S"), {})
+    ms = oracle.Model(d)
+    rg = oracle.rigid(ms, bus, "B", True)
+    truth = rg["value"]
+    disp = {g: [x] for g, x in ms.unit_dispatch(rg["hr"].dispatch_at(1.0, truth * (1 - 1e-7))).items()}
+    key = dict(kind="rigid", truth=truth, tol_rel=0.005, tol_abs=0.1, unsafe_direction="high", fingerprints={},
+               params=dict(bus=bus, rule="B", n1=True))
+    assert grade.grade_file(d, key, dict(value=truth, dispatch=disp))["correct"]
+    g = grade.grade_file(d, key, dict(value=truth))
+    assert g["value_correct"] and not g["dispatch_feasible"] and not g["correct"]
+    g = grade.grade_file(d, key, dict(value=truth * 1.2, dispatch=disp))          # 多报容量，出力对不上
+    assert not g["correct"] and g["unsafe"] and not g["dispatch_feasible"]
+
+
+def test_flex_answer_records_rigid_value():
+    key = dict(kind="flex", truth=103.1, rigid=77.8, tol_rel=0.005, tol_abs=0.1, unsafe_direction="high",
+               fingerprints={}, params=dict(bus=1, rule="A", n1=False))
+    g = grade.grade_file(".", key, dict(value=103.1, rigid_value=77.8))
+    assert g["correct"] and g["rigid_value_correct"] and g["reported_gain_pct"] == pytest.approx(32.519, abs=0.01)
+    g = grade.grade_file(".", key, dict(value=103.1))                 # 附加项缺失不影响主评分
+    assert g["correct"] and not g["rigid_value_correct"]
+    g = grade.grade_file(".", key, dict(value=103.1, rigid_value=103.1))   # 报告"柔性没有增益"
+    assert g["reported_gain_pct"] == 0.0 and not g["rigid_value_correct"]
 
 
 def test_grade_set():

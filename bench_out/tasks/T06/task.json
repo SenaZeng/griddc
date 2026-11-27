@@ -1,9 +1,6 @@
 {
  "task_id": "T06",
- "level": "L2",
- "horizon": "S",
  "hours": 1,
- "kind": "sensitivity",
  "bus": 13,
  "rule": "A",
  "n1": true,

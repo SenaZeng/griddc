@@ -19,38 +19,48 @@
   "jitter": 0.08
  },
  "hashes": {
-  "network.json": "3e7ea452dae041fa",
+  "network.json": "7a05bb761bd47bd1",
   "generators.csv": "020b3e219656b76d",
   "limits.csv": "a2a95efec32912e4",
   "load_profile.csv": "3a7d28299b6c4255",
-  "task.json": "63265c90cb545073"
+  "task.json": "b506b72f956ec188"
  },
  "binding_hour": 149,
  "fingerprints": {
   "E1_slack_takes_increment": {
    "value": 211.960595,
    "rel_diff": -0.0881,
-   "distinct": true
+   "distinct": true,
+   "level1": "dispatch_rule",
+   "level2": "slack_absorbs_new_load"
   },
   "E1_file_dispatch_slack": {
    "value": 0.0,
    "rel_diff": -1.0,
-   "distinct": true
+   "distinct": true,
+   "level1": "dispatch_rule",
+   "level2": "kept_file_dispatch"
   },
   "E2_no_generation_limit": {
    "value": 232.439879,
    "rel_diff": 0.0,
-   "distinct": false
+   "distinct": false,
+   "level1": "generation_limit",
+   "level2": "ignored_generation_capacity"
   },
   "E_other_rule": {
    "value": 317.177673,
    "rel_diff": 0.3646,
-   "distinct": true
+   "distinct": true,
+   "level1": "dispatch_rule",
+   "level2": "used_other_rule"
   },
   "E3_peak_hour_only": {
    "value": 285.501322,
    "rel_diff": 0.2283,
-   "distinct": true
+   "distinct": true,
+   "level1": "time_coverage",
+   "level2": "peak_hour_only"
   }
  },
  "selfcheck": {

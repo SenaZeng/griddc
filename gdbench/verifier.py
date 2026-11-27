@@ -18,6 +18,38 @@ import numpy as np
 import pandapower as pp
 
 
+def as_series(x, T: int, name: str):
+    """把提交的序列转成长度为 T 的一维有限实数数组。返回 (数组, None) 或 (None, 错误说明)。"""
+    if x is None:
+        return None, f"{name} 缺失"
+    if isinstance(x, (str, bytes, dict)) or isinstance(x, bool):
+        return None, f"{name} 不是数值序列"
+    try:
+        a = np.asarray(x)
+        if a.dtype == object or a.dtype == bool:
+            return None, f"{name} 含有非数值元素"
+        a = a.astype(float)
+    except (TypeError, ValueError):
+        return None, f"{name} 含有非数值元素"
+    if a.ndim == 0 and T == 1:
+        a = a.reshape(1)
+    if a.ndim != 1:
+        return None, f"{name} 应为一维序列"
+    if len(a) != T:
+        return None, f"{name} 长度应为 {T}，实际为 {len(a)}"
+    if not np.all(np.isfinite(a)):
+        return None, f"{name} 含有 NaN 或无穷大"
+    return a, None
+
+
+def as_number(x, name: str):
+    if isinstance(x, bool) or not isinstance(x, (int, float, np.integer, np.floating)):
+        return None, f"{name} 不是数值"
+    if not np.isfinite(x):
+        return None, f"{name} 是 NaN 或无穷大"
+    return float(x), None
+
+
 class Verifier:
     def __init__(self, path):
         path = Path(path)
@@ -91,10 +123,12 @@ class Verifier:
         规则 A：各机组出力按最大出力比例分担，由校验器自己算。
         规则 B：必须提交 dispatch = {机组编号: 逐小时出力}，校验器检查它是否合规。
         """
-        p_dc = np.atleast_1d(np.asarray(p_dc, dtype=float))
         T = len(self.h)
-        if len(p_dc) != T:
-            return dict(feasible=False, reason=f"功率序列长度应为 {T}")
+        p_dc, err = as_series(p_dc, T, "数据中心功率")
+        if err:
+            return dict(feasible=False, reason=err, violations=[dict(type="bad_input", detail=err)], max_overload_mw=float("nan"))
+        if p_dc.min() < -tol_mw:
+            return dict(feasible=False, reason="数据中心功率为负", violations=[dict(type="negative_load")], max_overload_mw=float("nan"))
         load = np.outer(self.h, self.peak)                 # 小时 × 母线
         load[:, self.bpos[bus]] += p_dc
         total = load.sum(axis=1)
@@ -106,11 +140,16 @@ class Verifier:
                 viol.append(dict(type="generation", hour=t + 1, excess_mw=float(total[t] - self.pmax_total)))
             gen = np.outer(ratio, self.pmax_bus)
         else:
-            if dispatch is None:
-                return dict(feasible=False, reason="规则 B 需要提交各机组出力")
+            if not isinstance(dispatch, dict):
+                return dict(feasible=False, reason="规则 B 需要提交各机组出力", violations=[dict(type="bad_input", detail="缺少机组出力")], max_overload_mw=float("nan"))
+            unknown = sorted(set(dispatch) - set(self.gens))
+            if unknown:
+                return dict(feasible=False, reason=f"未知的机组编号 {unknown[:3]}", violations=[dict(type="bad_input", detail="未知机组")], max_overload_mw=float("nan"))
             gen = np.zeros_like(load)
             for gid, (b, pmax) in self.gens.items():
-                g = np.atleast_1d(np.asarray(dispatch.get(gid, np.zeros(T)), dtype=float))
+                g, err = as_series(dispatch.get(gid), T, f"机组 {gid} 的出力")
+                if err:
+                    return dict(feasible=False, reason=err, violations=[dict(type="bad_input", detail=err)], max_overload_mw=float("nan"))
                 if g.min() < -tol_mw or g.max() > pmax + tol_mw:
                     viol.append(dict(type="gen_bound", gen=gid))
                 gen[:, self.bpos[b]] += g
@@ -152,11 +191,20 @@ class Verifier:
     @staticmethod
     def check_schedule(P, d, r, phi, rho, D, eps=None, tol: float = 1e-4) -> list:
         """检查推迟与补算计划是否符合题面的柔性条款，返回违规清单（空表示合规）。"""
-        d, r = np.asarray(d, dtype=float), np.asarray(r, dtype=float)
-        T = len(d)
+        P, err = as_number(P, "P")
+        if err:
+            return [err]
+        try:
+            T = len(d)
+        except TypeError:
+            return ["d 不是数值序列"]
+        d, e1 = as_series(d, T, "d")
+        r, e2 = as_series(r, T, "r")
+        if e1 or e2:
+            return [x for x in (e1, e2) if x]
+        if T == 0:
+            return ["d 为空"]
         v = []
-        if len(r) != T:
-            return ["d 与 r 长度不一致"]
         if d.min() < -tol or r.min() < -tol:
             v.append("出现负值")
         if d.max() > phi * P + tol:
@@ -177,10 +225,17 @@ class Verifier:
 
     def check_plan(self, bus, P, d, r, n1, phi, rho, D, eps=None, tol_mw: float = 0.1) -> dict:
         """规则 A 下，检查"额定 P 加推迟补算计划"是否同时满足柔性条款和电网约束。"""
-        sv = self.check_schedule(P, d, r, phi, rho, D, eps)
-        op = self.check_operation(bus, P - np.asarray(d, float) + np.asarray(r, float), "A", n1, tol_mw=tol_mw)
-        return dict(feasible=(not sv) and op["feasible"], schedule_violations=sv,
-                    network_violations=op.get("violations", []), deferred_mwh=float(np.sum(d)))
+        T = len(self.h)
+        dd, e1 = as_series(d, T, "d")
+        rr, e2 = as_series(r, T, "r")
+        Pn, e3 = as_number(P, "P")
+        bad = [x for x in (e1, e2, e3) if x]
+        if bad:  # 输入不合法：不进入物理校验
+            return dict(feasible=False, bad_input=True, schedule_violations=bad, network_violations=[], deferred_mwh=float("nan"))
+        sv = self.check_schedule(Pn, dd, rr, phi, rho, D, eps)
+        op = self.check_operation(bus, Pn - dd + rr, "A", n1, tol_mw=tol_mw)
+        return dict(feasible=(not sv) and op["feasible"], bad_input=False, schedule_violations=sv,
+                    network_violations=op.get("violations", []), deferred_mwh=float(dd.sum()))
 
     def feasible_hours(self, bus: int, p_dc, n1: bool, tol_mw: float = 1e-7) -> np.ndarray:
         """规则 A 下逐小时判断是否合规，返回布尔数组（各小时互不影响）。"""

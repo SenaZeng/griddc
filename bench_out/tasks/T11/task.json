@@ -1,9 +1,6 @@
 {
  "task_id": "T11",
- "level": "L4",
- "horizon": "W",
  "hours": 168,
- "kind": "plan",
  "bus": 6,
  "rule": "A",
  "n1": true,

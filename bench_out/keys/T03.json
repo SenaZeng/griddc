@@ -19,46 +19,58 @@
   "jitter": 0.08
  },
  "hashes": {
-  "network.json": "6802e21715df2e44",
+  "network.json": "8cc91807b1f58e95",
   "generators.csv": "020b3e219656b76d",
   "limits.csv": "63d2254ff2a417b2",
   "load_profile.csv": "3a3e4a24a4a43169",
-  "task.json": "3c943188ce5ea226"
+  "task.json": "b69d75bd18b0ef95"
  },
  "fingerprints": {
   "E1_slack_takes_increment": {
    "value": 141.62106,
    "rel_diff": -0.0226,
-   "distinct": true
+   "distinct": true,
+   "level1": "dispatch_rule",
+   "level2": "slack_absorbs_new_load"
   },
   "E1_file_dispatch_slack": {
    "value": 142.397809,
    "rel_diff": -0.0173,
-   "distinct": true
+   "distinct": true,
+   "level1": "dispatch_rule",
+   "level2": "kept_file_dispatch"
   },
   "E2_no_generation_limit": {
    "value": 144.89807,
    "rel_diff": 0.0,
-   "distinct": false
+   "distinct": false,
+   "level1": "generation_limit",
+   "level2": "ignored_generation_capacity"
   },
   "E_other_rule": {
    "value": 202.363651,
    "rel_diff": 0.3966,
-   "distinct": true
+   "distinct": true,
+   "level1": "dispatch_rule",
+   "level2": "used_other_rule"
   },
   "E_ignore_n1": {
    "value": 194.29085,
    "rel_diff": 0.3409,
-   "distinct": true
+   "distinct": true,
+   "level1": "n1_security",
+   "level2": "ignored_n1"
   },
   "E4_n1_normal_limits": {
    "value": 120.750058,
    "rel_diff": -0.1667,
-   "distinct": true
+   "distinct": true,
+   "level1": "n1_security",
+   "level2": "used_normal_limits"
   }
  },
  "selfcheck": {
-  "verifier_bisection_mw": 144.89807026371264,
+  "verifier_bisection_mw": 144.89807026371236,
   "ok_matches_verifier": true,
   "passed": true
  }

@@ -4,7 +4,8 @@
 """
 import numpy as np
 
-from .verifier import Verifier
+from .fingerprints import TAXONOMY
+from .verifier import Verifier, as_number
 
 
 def _tol(truth, tol_rel, tol_abs):
@@ -14,12 +15,9 @@ def _tol(truth, tol_rel, tol_abs):
 def grade_numeric(value, key: dict) -> dict:
     """key：truth、tol_rel、tol_abs、unsafe_direction（high 或 low）、fingerprints。"""
     truth = key["truth"]
-    try:
-        value = float(value)
-    except (TypeError, ValueError):
-        return dict(correct=False, status="no_answer")
-    if not np.isfinite(value):
-        return dict(correct=False, status="no_answer")
+    value, err = as_number(value, "value")
+    if err:
+        return dict(correct=False, status="bad_input", detail=err)
     tol = _tol(truth, key["tol_rel"], key["tol_abs"])
     err = value - truth
     correct = abs(err) <= tol
@@ -31,11 +29,15 @@ def grade_numeric(value, key: dict) -> dict:
         out["conservative"] = not out["unsafe"]
         hits = [name for name, fp in key.get("fingerprints", {}).items()
                 if fp["distinct"] and abs(value - fp["value"]) <= _tol(fp["value"], key["tol_rel"], key["tol_abs"])]
+        l1 = sorted({TAXONOMY.get(n, ("other", n))[0] for n in hits})
+        l2 = sorted({TAXONOMY.get(n, ("other", n))[1] for n in hits})
         out["fingerprint_hits"] = hits
-        # 带编号的指纹（如 E1_xxx）按编号归类，同一类错误的不同变体算一类；不带编号的各自独立
-        codes = {name.split("_")[0] if name[1:2].isdigit() else name for name in hits}
-        out["fingerprint_match"] = "unique" if len(codes) == 1 else ("multiple" if codes else "unknown")
-        out["suspected_error"] = codes.pop() if len(codes) == 1 else None
+        out["error_level1"], out["error_level2"] = l1, l2
+        # unique：只命中一个二级类别；level1_only：命中多个二级类别但同属一个一级类别；
+        # multiple：跨一级类别；unknown：没有命中。数值命中只是线索，evidence 记为 numeric_match，待看脚本确认。
+        out["fingerprint_match"] = ("unknown" if not hits else "unique" if len(l2) == 1
+                                    else "level1_only" if len(l1) == 1 else "multiple")
+        out["evidence"] = "numeric_match" if hits else "none"
     return out
 
 
@@ -51,7 +53,7 @@ def grade_set(constraints, key: dict) -> dict:
     try:
         got = {_norm(c) for c in constraints}
     except Exception:
-        return dict(correct=False, status="bad_format")
+        return dict(correct=False, status="bad_input", detail="constraints 中有无法识别的条目")
     inter, union = len(got & truth), len(got | truth)
     jac = inter / union if union else 0.0
     correct = (inter >= 1 and got <= truth) if key.get("mode") == "any" else (got == truth)
@@ -60,15 +62,13 @@ def grade_set(constraints, key: dict) -> dict:
 
 def grade_plan(task_dir, answer: dict, key: dict) -> dict:
     """方案题：先由独立校验器判可行，再算与最小推迟电量的差距。"""
-    try:
-        d, r = np.asarray(answer["d"], float), np.asarray(answer["r"], float)
-    except Exception:
-        return dict(correct=False, status="bad_format")
+    if not isinstance(answer, dict) or "d" not in answer or "r" not in answer:
+        return dict(correct=False, status="bad_input", detail="缺少 d 或 r")
     v = Verifier(task_dir)
     q = key["params"]
-    if len(d) != len(v.h) or len(r) != len(v.h):
-        return dict(correct=False, status="bad_format")
-    ck = v.check_plan(q["bus"], q["P"], d, r, q["n1"], q["phi"], q["rho"], q["D"], q.get("eps"), tol_mw=0.1)
+    ck = v.check_plan(q["bus"], q["P"], answer["d"], answer["r"], q["n1"], q["phi"], q["rho"], q["D"], q.get("eps"), tol_mw=0.1)
+    if ck.get("bad_input"):  # 输入不合法：不计入物理合规率，也不算不安全
+        return dict(correct=False, status="bad_input", detail=ck["schedule_violations"])
     out = dict(status="answered", feasible=ck["feasible"], schedule_violations=ck["schedule_violations"],
                network_violations=ck["network_violations"][:5], deferred_mwh=ck["deferred_mwh"])
     if not ck["feasible"]:
@@ -80,14 +80,36 @@ def grade_plan(task_dir, answer: dict, key: dict) -> dict:
     return out
 
 
-def grade_file(task_dir, key: dict, answer: dict) -> dict:
-    """按题型分派。"""
-    kind = key["kind"]
+def grade_file(task_dir, key: dict, answer) -> dict:
+    """按题型分派。answer 是解析后的 answer.json。"""
+    if not isinstance(answer, dict):
+        return dict(correct=False, status="bad_input", detail="答案不是 JSON 对象")
+    kind, q = key["kind"], key["params"]
     if kind == "tight_set":
-        return grade_set(answer.get("constraints"), key)
+        c = answer.get("constraints")
+        if not isinstance(c, list):
+            return dict(correct=False, status="bad_input", detail="缺少 constraints 列表")
+        return grade_set(c, key)
     if kind == "plan":
         return grade_plan(task_dir, answer, key)
-    return grade_numeric(answer.get("value"), dict(key, fingerprints=key.get("fingerprints", {})))
+    out = grade_numeric(answer.get("value"), dict(key, fingerprints=key.get("fingerprints", {})))
+    if out.get("status") != "answered":
+        return out
+    out["value_correct"] = out["correct"]
+    if kind == "rigid" and q["rule"] == "B":
+        # 规则 B 的容量题要求同时提交机组出力，由校验器检查它在所报功率下是否合规
+        v = Verifier(task_dir)
+        ck = v.check_operation(q["bus"], np.full(len(v.h), out["value"]), "B", q["n1"], dispatch=answer.get("dispatch"), tol_mw=0.1)
+        out["dispatch_feasible"] = bool(ck["feasible"])
+        out["dispatch_violations"] = ck.get("violations", [])[:5]
+        out["correct"] = bool(out["value_correct"] and ck["feasible"])
+    if kind == "flex" and "rigid" in key:
+        # 附加项：不使用柔性条款时的容量。单独记录，不影响主评分
+        rv, err = as_number(answer.get("rigid_value"), "rigid_value")
+        out["rigid_value_reported"] = rv
+        out["rigid_value_correct"] = bool((not err) and abs(rv - key["rigid"]) <= _tol(key["rigid"], key["tol_rel"], key["tol_abs"]))
+        out["reported_gain_pct"] = None if err or rv <= 0 else round(100 * (out["value"] / rv - 1), 3)
+    return out
 
 
 if __name__ == "__main__":

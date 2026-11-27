@@ -8,6 +8,28 @@ import numpy as np
 from . import oracle
 
 
+# 两级错误分类：指纹名 -> (一级类别, 二级类别)
+TAXONOMY = {
+    "E1_slack_takes_increment": ("dispatch_rule", "slack_absorbs_new_load"),
+    "E1_file_dispatch_slack": ("dispatch_rule", "kept_file_dispatch"),
+    "E_other_rule": ("dispatch_rule", "used_other_rule"),
+    "E2_no_generation_limit": ("generation_limit", "ignored_generation_capacity"),
+    "E3_peak_hour_only": ("time_coverage", "peak_hour_only"),
+    "E_ignore_n1": ("n1_security", "ignored_n1"),
+    "E4_n1_normal_limits": ("n1_security", "used_normal_limits"),
+    "E6_corrective_n1": ("n1_security", "corrective_instead_of_preventive"),
+    "E7_rigid_instead": ("flex_modeling", "ignored_flexibility"),
+    "E7_no_catchup": ("flex_modeling", "ignored_makeup"),
+    "E8_no_deadline": ("flex_constraint_missing", "ignored_deadline"),
+    "E8_no_rho": ("flex_constraint_missing", "ignored_makeup_power_limit"),
+    "E8_no_budget": ("flex_constraint_missing", "ignored_budget"),
+    "E_unchanged": ("limit_update", "capacity_unchanged"),
+    "E_scaled_10pct": ("limit_update", "scaled_proportionally"),
+    "E_only_normal_changed": ("limit_update", "updated_normal_limit_only"),
+    "E_only_emergency_changed": ("limit_update", "updated_emergency_limit_only"),
+}
+
+
 def _linear_capacity(f0, s, F):
     """潮流 = f0 + s*p，求使 |潮流| <= F 的最大 p（f0 为 小时×约束行）。"""
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -71,15 +93,15 @@ def flex_fps(model, bus, rule, n1, phi, rho, D, eps=None) -> dict:
     U = oracle.rigid(model, bus, rule, n1)["U"]
     T = len(U)
     out = {"E7_rigid_instead": float(U.min()), "E7_no_catchup": float(U.min() / (1 - phi))}
-    out["E8_no_deadline"] = oracle.flex_lp(U, phi, rho, T, eps)["P"]
-    out["E8_no_rho"] = oracle.flex_lp(U, phi, 10.0, D, eps)["P"]
+    out["E8_no_deadline"] = oracle.max_flexible(U, phi, rho, T, eps)["P"]
+    out["E8_no_rho"] = oracle.max_flexible(U, phi, 10.0, D, eps)["P"]
     if eps is not None:
-        out["E8_no_budget"] = oracle.flex_lp(U, phi, rho, D, None)["P"]
+        out["E8_no_budget"] = oracle.max_flexible(U, phi, rho, D, None)["P"]
     if n1:
         U0 = oracle.rigid(model, bus, rule, False)["U"]
-        out["E_ignore_n1"] = oracle.flex_lp(U0, phi, rho, D, eps)["P"]
+        out["E_ignore_n1"] = oracle.max_flexible(U0, phi, rho, D, eps)["P"]
         Un = oracle.rigid(model, bus, rule, True, n1_limits="normal")["U"]
-        out["E4_n1_normal_limits"] = oracle.flex_lp(Un, phi, rho, D, eps)["P"]
+        out["E4_n1_normal_limits"] = oracle.max_flexible(Un, phi, rho, D, eps)["P"]
     return out
 
 
@@ -89,7 +111,7 @@ def minphi_fps(model, bus, rule, n1, P, rho, D) -> dict:
     out = {"E7_no_catchup": float(max(0.0, ((P - U) / P).max()))}
 
     def phi_of(Ux, rho_, D_):
-        s = oracle.flex_lp(Ux, None, rho_, D_, None, mode="min_phi", P=P)
+        s = oracle.min_phi(Ux, P, rho_, D_)
         return s["phi"] if s["status"] == 0 else None
 
     out["E8_no_deadline"] = phi_of(U, rho, T)

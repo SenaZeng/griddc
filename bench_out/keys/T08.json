@@ -22,40 +22,50 @@
   "jitter": 0.08
  },
  "hashes": {
-  "network.json": "db07407a9fe0f99a",
+  "network.json": "0a9351683b065382",
   "generators.csv": "020b3e219656b76d",
   "limits.csv": "c45e891238012246",
   "load_profile.csv": "f77b5252bcfe1634",
-  "task.json": "6057723477d86ed3"
+  "task.json": "cf6f563123924e2f"
  },
  "rigid": 77.77687499999993,
  "fingerprints": {
   "E7_rigid_instead": {
    "value": 77.776875,
    "rel_diff": -0.2456,
-   "distinct": true
+   "distinct": true,
+   "level1": "flex_modeling",
+   "level2": "ignored_flexibility"
   },
   "E7_no_catchup": {
    "value": 111.109821,
    "rel_diff": 0.0777,
-   "distinct": true
+   "distinct": true,
+   "level1": "flex_modeling",
+   "level2": "ignored_makeup"
   },
   "E8_no_deadline": {
    "value": 109.968831,
    "rel_diff": 0.0667,
-   "distinct": true
+   "distinct": true,
+   "level1": "flex_constraint_missing",
+   "level2": "ignored_deadline"
   },
   "E8_no_rho": {
    "value": 111.109821,
    "rel_diff": 0.0777,
-   "distinct": true
+   "distinct": true,
+   "level1": "flex_constraint_missing",
+   "level2": "ignored_makeup_power_limit"
   }
  },
  "selfcheck": {
   "max_hourly_headroom_diff_mw": 1.1350010424848733e-06,
   "ok_headroom_matches_verifier": true,
   "ok_plan_feasible": true,
+  "second_method_status": 0,
   "ok_second_method_agrees": true,
+  "larger_status": 2,
   "ok_larger_is_infeasible": true,
   "passed": true
  },
@@ -77,9 +87,9 @@
    0.0,
    0.0,
    0.0,
-   11.219659895833338,
-   25.318903645833302,
-   25.318903645833302,
+   11.21965979273756,
+   25.31890354273753,
+   25.31890354273753,
    0.0,
    0.0,
    0.0,
@@ -106,10 +116,10 @@
    0.0,
    0.0,
    0.0,
-   15.464366796874984,
-   15.464366796874984,
-   15.464366796874984,
-   15.464366796874984,
+   15.464366533980765,
+   15.464366781410618,
+   15.464366781410618,
+   15.464366781410618,
    0.0
   ]
  }

@@ -224,7 +224,7 @@
     "shunt": {
       "_module": "pandas.core.frame",
       "_class": "DataFrame",
-      "_object": "{\"columns\":[\"bus\",\"name\",\"q_mvar\",\"p_mw\",\"vn_kv\",\"step\",\"max_step\",\"in_service\",\"id_characteristic_table\",\"step_dependency_table\"],\"index\":[0],\"data\":[[5,null,100.0,0.0,138.0,1.0,1,true,null,false]]}",
+      "_object": "{\"columns\":[\"bus\",\"name\",\"q_mvar\",\"p_mw\",\"vn_kv\",\"step\",\"max_step\",\"in_service\",\"id_characteristic_table\",\"step_dependency_table\"],\"index\":[0],\"data\":[[5,null,100.0,0.0,138.0,1,1,true,null,false]]}",
       "orient": "split",
       "dtype": {
         "bus": "uint32",
@@ -232,7 +232,7 @@
         "q_mvar": "float64",
         "p_mw": "float64",
         "vn_kv": "float64",
-        "step": "float64",
+        "step": "uint32",
         "max_step": "uint32",
         "in_service": "bool",
         "id_characteristic_table": "Int64",
@@ -661,7 +661,7 @@
       "is_multiindex": false,
       "is_multicolumn": false
     },
-    "vsc_stacked": {
+    "b2b_vsc": {
       "_module": "pandas.core.frame",
       "_class": "DataFrame",
       "_object": "{\"columns\":[\"name\",\"bus\",\"bus_dc_plus\",\"bus_dc_minus\",\"r_ohm\",\"x_ohm\",\"r_dc_ohm\",\"pl_dc_mw\",\"control_mode_ac\",\"control_value_ac\",\"control_mode_dc\",\"control_value_dc\",\"controllable\",\"in_service\"],\"index\":[],\"data\":[]}",
@@ -685,10 +685,10 @@
       "is_multiindex": false,
       "is_multicolumn": false
     },
-    "vsc_bipolar": {
+    "bi_vsc": {
       "_module": "pandas.core.frame",
       "_class": "DataFrame",
-      "_object": "{\"columns\":[\"name\",\"bus\",\"bus_dc_plus\",\"bus_dc_minus\",\"r_ohm\",\"x_ohm\",\"r_dc_ohm\",\"pl_dc_mw\",\"control_mode\",\"control_value_1\",\"control_value_2\",\"controllable\",\"in_service\"],\"index\":[],\"data\":[]}",
+      "_object": "{\"columns\":[\"name\",\"bus\",\"bus_dc_plus\",\"bus_dc_minus\",\"r_ohm\",\"x_ohm\",\"r_dc_ohm\",\"pl_dc_mw\",\"control_mode_ac\",\"control_value_ac\",\"control_mode_dc\",\"control_value_dc\",\"controllable\",\"in_service\"],\"index\":[],\"data\":[]}",
       "orient": "split",
       "dtype": {
         "name": "object",
@@ -699,20 +699,21 @@
         "x_ohm": "float64",
         "r_dc_ohm": "float64",
         "pl_dc_mw": "float64",
-        "control_mode": "object",
-        "control_value_1": "float64",
-        "control_value_2": "float64",
+        "control_mode_ac": "object",
+        "control_value_ac": "float64",
+        "control_mode_dc": "object",
+        "control_value_dc": "float64",
         "controllable": "bool",
         "in_service": "bool"
       },
       "is_multiindex": false,
       "is_multicolumn": false
     },
-    "version": "3.5.6",
-    "format_version": "3.3.0",
+    "version": "3.2.1",
+    "format_version": "3.1.0",
     "converged": true,
     "OPF_converged": false,
-    "name": "case24_ieee_rts",
+    "name": "",
     "f_hz": 60,
     "sn_mva": 100,
     "std_types": {
@@ -1885,29 +1886,7 @@
       "is_multiindex": false,
       "is_multicolumn": false
     },
-    "res_vsc_stacked": {
-      "_module": "pandas.core.frame",
-      "_class": "DataFrame",
-      "_object": "{\"columns\":[\"p_mw\",\"q_mvar\",\"p_dc_mw_p\",\"p_dc_mw_m\",\"vm_internal_pu\",\"vm_internal_degree\",\"vm_pu\",\"va_degree\",\"vm_internal_dc_pu_p\",\"vm_internal_dc_pu_m\",\"vm_dc_pu_p\",\"vm_dc_pu_m\"],\"index\":[],\"data\":[]}",
-      "orient": "split",
-      "dtype": {
-        "p_mw": "float64",
-        "q_mvar": "float64",
-        "p_dc_mw_p": "float64",
-        "p_dc_mw_m": "float64",
-        "vm_internal_pu": "float64",
-        "vm_internal_degree": "float64",
-        "vm_pu": "float64",
-        "va_degree": "float64",
-        "vm_internal_dc_pu_p": "float64",
-        "vm_internal_dc_pu_m": "float64",
-        "vm_dc_pu_p": "float64",
-        "vm_dc_pu_m": "float64"
-      },
-      "is_multiindex": false,
-      "is_multicolumn": false
-    },
-    "res_vsc_bipolar": {
+    "res_b2b_vsc": {
       "_module": "pandas.core.frame",
       "_class": "DataFrame",
       "_object": "{\"columns\":[\"p_mw\",\"q_mvar\",\"p_dc_mw_p\",\"p_dc_mw_m\",\"vm_internal_pu\",\"vm_internal_degree\",\"vm_pu\",\"va_degree\",\"vm_internal_dc_pu_p\",\"vm_internal_dc_pu_m\",\"vm_dc_pu_p\",\"vm_dc_pu_m\"],\"index\":[],\"data\":[]}",
@@ -2255,28 +2234,6 @@
       "_class": "DataFrame",
       "_object": "{\"columns\":[],\"index\":[],\"data\":[]}",
       "orient": "split",
-      "is_multiindex": false,
-      "is_multicolumn": false
-    },
-    "res_gen_3ph": {
-      "_module": "pandas.core.frame",
-      "_class": "DataFrame",
-      "_object": "{\"columns\":[\"vm_a_pu\",\"va_a_degree\",\"vm_b_pu\",\"va_b_degree\",\"vm_c_pu\",\"va_c_degree\",\"p_a_mw\",\"q_a_mvar\",\"p_b_mw\",\"q_b_mvar\",\"p_c_mw\",\"q_c_mvar\"],\"index\":[],\"data\":[]}",
-      "orient": "split",
-      "dtype": {
-        "vm_a_pu": "float64",
-        "va_a_degree": "float64",
-        "vm_b_pu": "float64",
-        "va_b_degree": "float64",
-        "vm_c_pu": "float64",
-        "va_c_degree": "float64",
-        "p_a_mw": "float64",
-        "q_a_mvar": "float64",
-        "p_b_mw": "float64",
-        "q_b_mvar": "float64",
-        "p_c_mw": "float64",
-        "q_c_mvar": "float64"
-      },
       "is_multiindex": false,
       "is_multicolumn": false
     },

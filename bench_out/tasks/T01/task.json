@@ -1,9 +1,6 @@
 {
  "task_id": "T01",
- "level": "L1",
- "horizon": "S",
  "hours": 1,
- "kind": "rigid",
  "bus": 8,
  "rule": "A",
  "n1": false

@@ -25,32 +25,40 @@
   "jitter": 0.08
  },
  "hashes": {
-  "network.json": "7224468eda05648e",
+  "network.json": "9b8d7bdfc8620f53",
   "generators.csv": "020b3e219656b76d",
   "limits.csv": "c54591703b420061",
   "load_profile.csv": "3a3e4a24a4a43169",
-  "task.json": "6d4fb8723d939ed4"
+  "task.json": "c8a117a0d719bc14"
  },
  "fingerprints": {
   "E_unchanged": {
    "value": 249.436212,
    "rel_diff": -0.031,
-   "distinct": true
+   "distinct": true,
+   "level1": "limit_update",
+   "level2": "capacity_unchanged"
   },
   "E_scaled_10pct": {
    "value": 274.379833,
    "rel_diff": 0.0659,
-   "distinct": true
+   "distinct": true,
+   "level1": "limit_update",
+   "level2": "scaled_proportionally"
   },
   "E_only_normal_changed": {
    "value": 249.436212,
    "rel_diff": -0.031,
-   "distinct": true
+   "distinct": true,
+   "level1": "limit_update",
+   "level2": "updated_normal_limit_only"
   },
   "E_only_emergency_changed": {
    "value": 257.41025,
    "rel_diff": 0.0,
-   "distinct": false
+   "distinct": false,
+   "level1": "limit_update",
+   "level2": "updated_emergency_limit_only"
   }
  },
  "selfcheck": {

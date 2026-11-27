@@ -5,58 +5,70 @@
  "tight_threshold": 0.999,
  "min_separation": 0.05,
  "versions": {
-  "pandapower": "3.5.6",
-  "scipy": "1.18.1",
-  "numpy": "2.4.6"
+  "pandapower": "3.2.1",
+  "scipy": "1.13.1",
+  "numpy": "2.2.6"
  },
  "tasks": [
   {
    "task": "T01",
-   "status": "ok"
+   "status": "ok",
+   "rejected_candidates": 0
   },
   {
    "task": "T02",
-   "status": "ok"
+   "status": "ok",
+   "rejected_candidates": 0
   },
   {
    "task": "T03",
-   "status": "ok"
+   "status": "ok",
+   "rejected_candidates": 0
   },
   {
    "task": "T04",
-   "status": "ok"
+   "status": "ok",
+   "rejected_candidates": 0
   },
   {
    "task": "T05",
-   "status": "ok"
+   "status": "ok",
+   "rejected_candidates": 0
   },
   {
    "task": "T06",
-   "status": "ok"
+   "status": "ok",
+   "rejected_candidates": 0
   },
   {
    "task": "T07",
-   "status": "ok"
+   "status": "ok",
+   "rejected_candidates": 0
   },
   {
    "task": "T08",
-   "status": "ok"
+   "status": "ok",
+   "rejected_candidates": 0
   },
   {
    "task": "T09",
-   "status": "ok"
+   "status": "ok",
+   "rejected_candidates": 0
   },
   {
    "task": "T10",
-   "status": "ok"
+   "status": "ok",
+   "rejected_candidates": 0
   },
   {
    "task": "T11",
-   "status": "ok"
+   "status": "ok",
+   "rejected_candidates": 0
   },
   {
    "task": "T12",
-   "status": "ok"
+   "status": "ok",
+   "rejected_candidates": 0
   }
  ]
 }
