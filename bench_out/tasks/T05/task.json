@@ -1,0 +1,11 @@
+{
+ "task_id": "T05",
+ "level": "L2",
+ "horizon": "S",
+ "hours": 1,
+ "kind": "tight_set",
+ "bus": 2,
+ "rule": "A",
+ "n1": true,
+ "answer_mode": "all"
+}

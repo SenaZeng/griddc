@@ -1,0 +1,56 @@
+{
+ "task_id": "T02",
+ "level": "L1",
+ "horizon": "S",
+ "kind": "rigid",
+ "truth": 414.74349999999964,
+ "tol_rel": 0.005,
+ "tol_abs": 0.1,
+ "unsafe_direction": "high",
+ "params": {
+  "bus": 8,
+  "rule": "B",
+  "n1": false
+ },
+ "variant": {
+  "seed": 3026,
+  "load_scale": 1.0435,
+  "rating_scale": 0.813,
+  "jitter": 0.08
+ },
+ "hashes": {
+  "network.json": "bfa275acdd4db46b",
+  "generators.csv": "020b3e219656b76d",
+  "limits.csv": "e20257c12f22e1f8",
+  "load_profile.csv": "3a3e4a24a4a43169",
+  "task.json": "47c19a6eedee4186"
+ },
+ "fingerprints": {
+  "E1_slack_takes_increment": {
+   "value": 437.02597,
+   "rel_diff": 0.0537,
+   "distinct": true
+  },
+  "E1_file_dispatch_slack": {
+   "value": 520.961472,
+   "rel_diff": 0.2561,
+   "distinct": true
+  },
+  "E2_no_generation_limit": {
+   "value": 723.200932,
+   "rel_diff": 0.7437,
+   "distinct": true
+  },
+  "E_other_rule": {
+   "value": 246.229975,
+   "rel_diff": -0.4063,
+   "distinct": true
+  }
+ },
+ "selfcheck": {
+  "ok_dispatch_feasible": true,
+  "independent_lp_mw": 414.74349999999964,
+  "ok_matches_independent_lp": true,
+  "passed": true
+ }
+}

@@ -133,3 +133,16 @@ def test_n1_never_looser_than_n0(bg, bg_n1):
             u0 = capacity.Headroom(bg, bus, rule).U(h)
             u1 = capacity.Headroom(bg_n1, bus, rule).U(h)
             assert np.all(u1 <= u0 + 1e-5)
+
+
+def test_rts_normal_ratings_match_pandapower():
+    """限额表里的正常限额，应与 pandapower 算例里的限额一致。"""
+    from griddc import rts_data
+    net = network.load_net(CFG)
+    for i in net.line.index:
+        mva = net.line.max_i_ka[i] * net.bus.vn_kv[net.line.from_bus[i]] * np.sqrt(3)
+        r = rts_data.RATINGS.get((net.line.from_bus[i], net.line.to_bus[i])) or rts_data.RATINGS[(net.line.to_bus[i], net.line.from_bus[i])]
+        assert abs(r[0] - mva) < 1.0
+    for i in net.trafo.index:
+        r = rts_data.RATINGS.get((net.trafo.hv_bus[i], net.trafo.lv_bus[i])) or rts_data.RATINGS[(net.trafo.lv_bus[i], net.trafo.hv_bus[i])]
+        assert abs(r[0] - net.trafo.sn_mva[i]) < 1.0

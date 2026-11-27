@@ -10,7 +10,8 @@ network:
 
 n1:
   enabled: false            # 是否加入 N-1 校核（任意一条支路断开后仍不越限）
-  rating_scale: 1.1         # 事故后允许的限额相对正常限额的倍数（待对照 RTS 原始的事故限额核对）
+  rating: lte               # 事故后限额：lte = 各支路用 RTS 的长期事故限额（已核对）；scale = 用下面的统一倍数
+  rating_scale: 1.1         # 仅当 rating: scale 时使用
 
 # 任务 = 一条母线 × 一种发电规则；每个任务内部再遍历 eps/phi/rho/deadline_h 的全部组合
 grid:

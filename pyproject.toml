@@ -9,4 +9,4 @@ description = "数据中心大负荷并网：刚性与柔性接入容量计算�
 requires-python = ">=3.10"
 
 [tool.setuptools]
-packages = ["griddc"]
+packages = ["griddc", "gdbench"]

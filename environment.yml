@@ -11,7 +11,8 @@ dependencies:
   - pandas
   - pyyaml
   - pandapower>=3.1    # 本项目在 3.5.6 上验证通过
-  - numba              # 让 pandapower 的潮流计算大幅加速
+  - numba
+  - networkx           # 校验器用它判断电网是否解列              # 让 pandapower 的潮流计算大幅加速
   - pytest
   - pip
   - pip:

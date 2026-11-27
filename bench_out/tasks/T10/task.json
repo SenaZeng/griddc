@@ -1,0 +1,14 @@
+{
+ "task_id": "T10",
+ "level": "L3",
+ "horizon": "Y",
+ "hours": 8736,
+ "kind": "flex",
+ "bus": 6,
+ "rule": "A",
+ "n1": false,
+ "phi": 0.3,
+ "rho": 0.15,
+ "D": 6,
+ "eps": 0.001
+}

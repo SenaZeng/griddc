@@ -1,0 +1,13 @@
+{
+ "task_id": "T12",
+ "level": "L4",
+ "horizon": "W",
+ "hours": 168,
+ "kind": "min_phi",
+ "bus": 7,
+ "rule": "A",
+ "n1": true,
+ "rho": 0.15,
+ "D": 6,
+ "P": 157.3
+}

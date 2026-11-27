@@ -19,6 +19,7 @@ from pandapower.pypower.idx_bus import BUS_TYPE, REF
 from pandapower.pypower.makePTDF import makePTDF
 
 from .profiles import rts_annual_profile
+from .rts_data import lte_factor
 
 
 def load_net(cfg: dict):
@@ -93,7 +94,14 @@ def build_background(cfg: dict) -> dict:
     n1 = cfg.get("n1", {})
     if n1.get("enabled", False):
         fb, tb = branch[:, F_BUS].astype(int), branch[:, T_BUS].astype(int)
-        limits_n1 = derate(raw * n1.get("rating_scale", 1.0))  # 事故后允许的限额
+        # 事故后允许的限额：lte = 各支路采用 RTS 原始数据的长期事故限额；scale = 统一倍数
+        if n1.get("rating", "scale") == "lte":
+            pairs = [(int(net.line.from_bus[i]), int(net.line.to_bus[i])) for i in net.line.index]
+            pairs += [(int(net.trafo.hv_bus[i]), int(net.trafo.lv_bus[i])) for i in net.trafo.index]
+            factor = np.array([lte_factor(a, b) for a, b in pairs])
+        else:
+            factor = np.full(len(raw), float(n1.get("rating_scale", 1.0)))
+        limits_n1 = derate(raw * factor)
         for k in range(len(limits)):
             den = 1.0 - (ptdf[k, fb[k]] - ptdf[k, tb[k]])
             if abs(den) < 1e-6:

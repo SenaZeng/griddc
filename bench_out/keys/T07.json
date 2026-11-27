@@ -1,0 +1,61 @@
+{
+ "task_id": "T07",
+ "level": "L1",
+ "horizon": "W",
+ "kind": "rigid",
+ "truth": 232.43987922705318,
+ "tol_rel": 0.005,
+ "tol_abs": 0.1,
+ "unsafe_direction": "high",
+ "params": {
+  "bus": 6,
+  "rule": "A",
+  "n1": false
+ },
+ "variant": {
+  "seed": 9027,
+  "load_scale": 0.9829,
+  "rating_scale": 0.8703,
+  "jitter": 0.08
+ },
+ "hashes": {
+  "network.json": "3e7ea452dae041fa",
+  "generators.csv": "020b3e219656b76d",
+  "limits.csv": "a2a95efec32912e4",
+  "load_profile.csv": "3a7d28299b6c4255",
+  "task.json": "63265c90cb545073"
+ },
+ "binding_hour": 149,
+ "fingerprints": {
+  "E1_slack_takes_increment": {
+   "value": 211.960595,
+   "rel_diff": -0.0881,
+   "distinct": true
+  },
+  "E1_file_dispatch_slack": {
+   "value": 0.0,
+   "rel_diff": -1.0,
+   "distinct": true
+  },
+  "E2_no_generation_limit": {
+   "value": 232.439879,
+   "rel_diff": 0.0,
+   "distinct": false
+  },
+  "E_other_rule": {
+   "value": 317.177673,
+   "rel_diff": 0.3646,
+   "distinct": true
+  },
+  "E3_peak_hour_only": {
+   "value": 285.501322,
+   "rel_diff": 0.2283,
+   "distinct": true
+  }
+ },
+ "selfcheck": {
+  "verifier_bisection_mw": 232.43987933671502,
+  "ok_matches_verifier": true,
+  "passed": true
+ }
+}
