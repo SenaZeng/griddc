@@ -1,0 +1,12 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "griddc"
+version = "0.1.0"
+description = "数据中心大负荷并网：刚性与柔性接入容量计算（GridDC-Bench 阶段 0）"
+requires-python = ">=3.10"
+
+[tool.setuptools]
+packages = ["griddc"]

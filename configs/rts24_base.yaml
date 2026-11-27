@@ -1,0 +1,30 @@
+# 实验配置：换算例、换参数只改这里，不改代码
+name: rts24_base
+
+network:
+  case: case24_ieee_rts     # pandapower 内置算例名
+  load_scale: 1.0           # 背景负荷整体放大系数（用来把算例"压紧"）
+  rating_scale: 1.0         # 线路/变压器限额缩放系数
+  reserve_margin: 0.0       # 发电备用率；0.15 表示保留 15% 备用
+  q_derate: true            # 按峰值无功下调支路有功限额（修正直流潮流看不到无功的问题）
+  dispatch: proportional    # 发电跟随规则：各机组按装机容量比例分担
+
+# 参数网格：下面各列表的全部组合 × 全部母线 = 任务总数
+grid:
+  buses: all                # all，或母线编号列表，如 [2, 5, 13]
+  eps: [0.0025, 0.005, 0.01]  # 年度可推迟电量占比（与杜克研究的三档对齐）
+  phi: [0.3]                # 可推迟任务占额定功率的比例
+  rho: [0.1]                # 补算余量：可用于补算的备用算力比例
+  deadline_h: [24]          # 任务最长可推迟小时数
+
+verify:
+  enabled: true
+  n_hours: 12               # 交流潮流抽查最紧张的若干小时
+  dc_power_factor: 0.98     # 数据中心功率因数
+  line_limit_pct: 100.0
+  vm_min: 0.95
+  vm_max: 1.05
+
+paths:
+  cache: cache              # 背景状态缓存目录
+  results: results          # 结果目录

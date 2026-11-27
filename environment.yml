@@ -1,0 +1,18 @@
+# conda 环境定义：笔记本和集群共用同一份
+# 创建：conda env create -f environment.yml
+# 激活：conda activate griddc
+name: griddc
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - numpy
+  - scipy>=1.11        # 内置 HiGHS 线性规划求解器，无需许可证
+  - pandas
+  - pyyaml
+  - pandapower>=3.1    # 本项目在 3.5.6 上验证通过
+  - numba              # 让 pandapower 的潮流计算大幅加速
+  - pytest
+  - pip
+  - pip:
+      - -e .           # 以开发模式安装本项目
