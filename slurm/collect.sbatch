@@ -8,7 +8,6 @@
 #SBATCH --output=logs/%x_%j.out
 
 set -euo pipefail
-
 source /mnt/hpc/home/wanghongmei/anaconda3/etc/profile.d/conda.sh
 conda activate griddc
 python scripts/collect.py --config "$CONFIG"

@@ -7,11 +7,10 @@
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=1
 #SBATCH --mem=4G
-#SBATCH --time=00:30:00
+#SBATCH --time=01:00:00
 #SBATCH --output=logs/%x_%A_%a.out
 
 set -euo pipefail
-
 source /mnt/hpc/home/wanghongmei/anaconda3/etc/profile.d/conda.sh
 conda activate griddc
 

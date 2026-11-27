@@ -1,4 +1,4 @@
-"""第 2 步：运行单个任务（一个母线、一组参数）。集群作业阵列调用的就是它。
+"""第 2 步：运行单个任务（一条母线、一种发电规则）。集群作业阵列调用的就是它。
 用法：python scripts/run_one.py --config configs/rts24_base.yaml --task-id 0
       python scripts/run_one.py --config ... --count      # 只打印任务总数
 """
@@ -19,4 +19,7 @@ if __name__ == "__main__":
     else:
         res = tasks.run_task(cfg, all_tasks[a.task_id])
         p = tasks.save_result(cfg, res)
-        print(f"任务 {a.task_id} 完成：母线 {res['bus']}，刚性 {res['p_rigid_mw']} MW，柔性 {res['p_flex_mw']} MW -> {p}")
+        r0 = res["rows"][0]
+        print(f"任务 {a.task_id} 完成：母线 {r0['bus']}，规则 {r0['dispatch']}，"
+              f"刚性 {r0['p_rigid_mw']} MW，柔性 {r0['p_flex_mw']} MW（eps={r0['eps']}），"
+              f"用时 {res['runtime_s']} 秒 -> {p}")

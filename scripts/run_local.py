@@ -11,7 +11,7 @@ def _one(args):
     cfg, task = args
     res = tasks.run_task(cfg, task)
     tasks.save_result(cfg, res)
-    return res["task_id"]
+    return res["task"]["task_id"]
 
 
 if __name__ == "__main__":

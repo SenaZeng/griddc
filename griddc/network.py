@@ -3,8 +3,10 @@
 核心简化：
 1. 直流潮流：线路潮流 = PTDF × 节点注入功率，是线性的。
 2. 背景负荷按同一条年曲线 h(t) 整体缩放。
-3. 发电跟随规则 proportional：每台机组出力 = 装机容量 × 总负荷 / 总装机。
-在这三条下，背景潮流 f0(l, t) = h(t) × f0_peak(l)。
+3. 发电跟随规则有两种（见 capacity.py）：
+   proportional：每台机组出力 = 装机容量 × 总负荷 / 总装机；
+   redispatch：调度员可以自由安排各电厂出力，只要不越限。
+背景状态与发电规则无关的部分（PTDF、限额、负荷曲线）在这里算好并缓存。
 """
 import copy
 from pathlib import Path
@@ -36,9 +38,6 @@ def gen_capacity_by_bus(net) -> np.ndarray:
 
 def build_background(cfg: dict) -> dict:
     ncfg = cfg["network"]
-    if ncfg.get("dispatch", "proportional") != "proportional":
-        raise NotImplementedError("目前只实现了 proportional 发电跟随规则")
-
     net = load_net(cfg)
     pp.rundcpp(net)  # 运行一次，让 pandapower 生成内部矩阵
 
@@ -85,6 +84,7 @@ def build_background(cfg: dict) -> dict:
         limits=limits,
         share=share,
         load_peak=load_peak,
+        gen_cap=gen_cap,
         gen_cap_total=np.array(gen_cap.sum()),
         pp_bus=pp_bus,
         col=col,
