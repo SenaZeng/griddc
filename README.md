@@ -53,8 +53,8 @@ scripts/
   run_local.py  本机一次跑完全部任务
 slurm/          集群作业脚本
 tests/          阶段 0 的自动测试（10 项）
-gdbench/        评测集：instance、oracle、verifier、fingerprints、grade、selfcheck、generate、prompts、export
-bench_tests/    评测集的自动测试（35 项）
+gdbench/        评测集：instance、oracle、verifier、fingerprints、grade、selfcheck、generate、prompts、export、runner（试测循环）、score_runs（试测判分）
+bench_tests/    评测集的自动测试（36 项）
 bench_out/      生成的 12 道探底题（tasks/ 公开，keys/ 不公开）
 ```
 

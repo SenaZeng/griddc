@@ -7,3 +7,8 @@ results/*/tasks/
 # 标准答案不进版本库：由固定种子重新生成即可，避免随仓库泄露
 bench_out/keys/
 sandbox/
+*.sif
+runs*/
+sandbox_doc/
+.ipynb_checkpoints/
+probe_diag.txt

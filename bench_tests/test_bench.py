@@ -1,7 +1,10 @@
 """评测集的自动测试。重点是校验器：既要接受正确的方案，也要拒绝每一种违规的方案。
 运行：pytest -q bench_tests
 """
+import json
+import shutil
 import tempfile
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -303,3 +306,53 @@ def test_grade_plan(week):
     z = [0.0] * len(week["d"])
     g = grade.grade_plan(week["dir"], dict(d=z, r=z), key)
     assert not g["correct"] and g["unsafe"]
+
+
+# ---------- 试测循环（用脚本冒充模型，不访问任何接口） ----------
+def _fake_model(script):
+    """script: 每轮返回的 (工具名, 参数) 列表；None 表示这一轮只说话不调用工具。"""
+    it = iter(script)
+
+    def chat(a, messages):
+        step = next(it)
+        calls = [] if step is None else [dict(id="c1", type="function", function=dict(name=step[0], arguments=json.dumps(step[1])))]
+        return dict(choices=[dict(message=dict(role="assistant", content="", reasoning_content="想一想", tool_calls=calls))],
+                    usage=dict(prompt_tokens=100, completion_tokens=10))
+    return chat
+
+
+def test_runner_and_scoring(tmp_path):
+    import json as _json
+    from gdbench import runner, score_runs
+    src = Path("bench_out")
+    if not (src / "keys" / "T01.json").exists():
+        pytest.skip("需要先生成题库")
+    key = _json.loads((src / "keys" / "T01.json").read_text())
+    task = tmp_path / "sandbox" / "T01"
+    shutil.copytree(src / "tasks" / "T01", task)
+
+    def go(label, script, turns=6):
+        a = runner.parser().parse_args(["--task", str(task), "--model", "fake", "--label", label, "--base-url", "x", "--key-env", "X",
+                                        "--isolation", "none", "--max-turns", str(turns), "--out", str(tmp_path / "runs" / label / "T01" / "rep1")])
+        return runner.run(a, chat_fn=_fake_model(script))
+
+    write = lambda v: ("run_python", dict(code=f"import json, os\nprint(sorted(os.listdir('.')))\njson.dump({{'value': {v}}}, open('answer.json', 'w'))"))
+    m = go("good", [("run_python", dict(code="print(open('prompt.md').read()[:50])")), write(key["truth"]), ("submit", {})])
+    tr = (tmp_path / "runs/good/T01/rep1/transcript.jsonl").read_text()
+    assert m["runner_version"] == 2
+    assert m["stop_reason"] == "submitted" and m["python_runs"] == 2 and m["python_errors"] == 0 and m["prompt_tokens"] == 300
+    m = go("unsafe", [("run_python", dict(code="raise ValueError('x')")), write(key["truth"] * 1.3), ("submit", {})])
+    assert m["python_errors"] == 1
+    m = go("silent", [None, ("run_python", "不是 JSON 对象"), ("no_such_tool", {})], turns=3)
+    assert m["stop_reason"] == "max_turns" and not m["submitted"] and m["bad_tool_calls"] == 2 and not m["answer_file_exists"]
+    with pytest.raises(SystemExit):          # 不覆盖已有记录
+        go("good", [("submit", {})])
+
+    rows = {r["label"]: r for r in (score_runs.score_one(p.parent, src / "keys", src / "tasks")
+                                    for p in sorted((tmp_path / "runs").glob("*/*/*/meta.json")))}
+    assert rows["good"]["correct"] and rows["good"]["status"] == "answered"
+    assert not rows["unsafe"]["correct"] and rows["unsafe"]["unsafe"]
+    assert rows["silent"]["status"] == "no_answer" and not rows["silent"]["correct"]
+    # 模型的工作目录里只有题目文件、它自己的脚本和答案
+    assert sorted(p.name for p in (tmp_path / "runs/good/T01/rep1/work").iterdir()) == sorted(
+        ["answer.json", "generators.csv", "limits.csv", "load_profile.csv", "network.json", "prompt.md", "step_01.py", "step_02.py", "task.json"])
