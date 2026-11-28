@@ -10,6 +10,7 @@
       --base-url https://api.deepseek.com --key-env DEEPSEEK_API_KEY --rep 1
 """
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -64,26 +65,39 @@ def ensure_rootfs(rootfs: Path):
         (rootfs / "etc" / f).touch()
 
 
-def exec_command(workdir: Path, script: str, isolation: str, rootfs: Path, env_prefix: Path):
+SANDBOX_SH = str(Path(__file__).resolve().parents[1] / "scripts" / "sandbox_exec.sh")
+
+
+THREADS = 4          # 每段代码可用的计算线程数；isolation=slurm 时同时向 srun 申请这么多核
+
+
+def exec_command(workdir: Path, script: str, isolation: str, rootfs: Path, env_prefix: Path, srun_args: str = "", limit: int = 600):
+    """none：直接运行（只用于测试）。singularity：在本机的容器里运行。
+    slurm：经 srun 在计算节点的容器里运行；计算节点没有外网，容器里没有密钥、主目录和其他题目。"""
     if isolation == "none":
         return [sys.executable, script]
-    return ["singularity", "exec", "--containall", "--no-home", "--pwd", "/work",
-            "--bind", "/usr:/usr:ro", "--bind", f"{workdir}:/work", "--bind", f"{env_prefix}:/env:ro",
-            str(rootfs), "/env/bin/python", script]
+    inner = ["bash", SANDBOX_SH, str(env_prefix), str(workdir), script, str(limit), str(THREADS)]
+    if isolation == "slurm":
+        return ["srun", "-n1", "-c", str(THREADS), "-Q", "--export=PATH,USER"] + srun_args.split() + inner
+    return inner
 
 
 def run_code(workdir: Path, code: str, step: int, a) -> dict:
     name = f"step_{step:02d}.py"
     (workdir / name).write_text(code, encoding="utf-8")
-    cmd = exec_command(workdir, name, a.isolation, Path(a.rootfs), Path(a.env_prefix))
+    cmd = exec_command(workdir, name, a.isolation, Path(a.rootfs), Path(a.env_prefix), getattr(a, "srun_args", ""), a.exec_timeout)
+    # 容器内的限时才是规定的限时；外层只是兜底，留出 Slurm 启动和容器初始化的时间
+    outer = a.exec_timeout + (0 if a.isolation == "none" else 180)
     t0 = time.time()
     try:
-        p = subprocess.run(cmd, cwd=workdir, capture_output=True, text=True, timeout=a.exec_timeout,
+        p = subprocess.run(cmd, cwd=workdir, capture_output=True, text=True, timeout=outer,
                            env=dict(os.environ, PYTHONWARNINGS="ignore", OMP_NUM_THREADS="4",
                                     SINGULARITYENV_PREPEND_PATH="/env/bin",   # 让 python 指向题目环境，而不是系统自带的旧版本
                                     SINGULARITYENV_PYTHONWARNINGS="ignore", SINGULARITYENV_OMP_NUM_THREADS="4",
                                     SINGULARITYENV_OPENBLAS_NUM_THREADS="4", SINGULARITYENV_MKL_NUM_THREADS="4"))
-        code_, out, err, timed_out = p.returncode, p.stdout, p.stderr, False
+        code_, out, err, timed_out = p.returncode, p.stdout, p.stderr, p.returncode in (124, 137) and a.isolation != "none"
+        if timed_out:
+            err = (err + "\n" if err.strip() else "") + f"运行超过 {a.exec_timeout} 秒，已终止。"
     except subprocess.TimeoutExpired as e:
         out = (e.stdout or b"").decode("utf-8", "replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
         code_, err, timed_out = -1, f"运行超过 {a.exec_timeout} 秒，已终止。", True
@@ -123,8 +137,6 @@ def run(a, chat_fn=chat) -> dict:
         raise SystemExit(f"{out} 已存在。每次运行使用新的目录，不覆盖旧记录。")
     work = out / "work"
     shutil.copytree(task, work)          # 每次运行一份全新的题目副本，互不可见
-    if a.isolation == "singularity":
-        ensure_rootfs(Path(a.rootfs))
     messages = [dict(role="system", content=SYSTEM.format(exec_timeout=a.exec_timeout, max_turns=a.max_turns)),
                 dict(role="user", content="请开始。题面在 `prompt.md`。")]
     try:
@@ -132,7 +144,7 @@ def run(a, chat_fn=chat) -> dict:
         ppv = pandapower.__version__
     except Exception:
         ppv = None
-    m = dict(pandapower=ppv, runner_version=2, task=task.name, model=a.model, label=a.label or a.model, rep=a.rep, base_url=a.base_url, extra=a.extra,
+    m = dict(pandapower=ppv, runner_version=3, exec_threads=THREADS, exec_node=os.environ.get("SLURM_JOB_NODELIST"), task=task.name, model=a.model, label=a.label or a.model, rep=a.rep, base_url=a.base_url, extra=a.extra,
              isolation=a.isolation, max_turns=a.max_turns, exec_timeout=a.exec_timeout, started=time.strftime("%Y-%m-%d %H:%M:%S"),
              turns=0, tool_calls=0, python_runs=0, python_errors=0, python_timeouts=0, bad_tool_calls=0,
              prompt_tokens=0, completion_tokens=0, cached_tokens=0, submitted=False, stop_reason=None)
@@ -164,7 +176,9 @@ def run(a, chat_fn=chat) -> dict:
                 fn = c["function"]["name"]
                 if fn == "submit":
                     m["submitted"] = True
-                    result = "已提交。"
+                    ans = work / "answer.json"
+                    m["answer_sha256_at_submit"] = hashlib.sha256(ans.read_bytes()).hexdigest() if ans.is_file() and not ans.is_symlink() else None
+                    break                                  # 提交之后立即结束，同一次回复里排在后面的调用不再执行
                 elif fn == "run_python":
                     try:
                         code = json.loads(c["function"]["arguments"])["code"]
@@ -213,7 +227,8 @@ def parser():
     ap.add_argument("--extra", help='附加到请求体的 JSON，例如 \'{"thinking": {"type": "enabled"}}\'')
     ap.add_argument("--rep", type=int, default=1)
     ap.add_argument("--out")
-    ap.add_argument("--isolation", choices=["singularity", "none"], default="singularity")
+    ap.add_argument("--isolation", choices=["singularity", "slurm", "none"], default="singularity")
+    ap.add_argument("--srun-args", default="", help="isolation=slurm 时附加给 srun 的参数。在 salloc 取得的分配里运行时可以留空")
     ap.add_argument("--rootfs", default=f"/tmp/{os.environ.get('USER', 'user')}-rootfs")
     ap.add_argument("--env-prefix", default=sys.prefix)
     ap.add_argument("--max-turns", type=int, default=30)

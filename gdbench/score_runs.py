@@ -10,7 +10,7 @@ import statistics
 from collections import defaultdict
 from pathlib import Path
 
-from . import grade
+from . import ac_grade, grade
 
 FIELDS = ["label", "task", "rep", "status", "correct", "unsafe", "conservative", "fingerprint_match", "error_level1",
           "error_level2", "value", "truth", "rel_error_pct", "stop_reason", "submitted", "turns", "python_runs",
@@ -21,7 +21,9 @@ def score_one(run_dir: Path, keys: Path, tasks: Path) -> dict:
     meta = json.loads((run_dir / "meta.json").read_text(encoding="utf-8"))
     key = json.loads((keys / f"{meta['task']}.json").read_text(encoding="utf-8"))
     ans_file = run_dir / "work" / "answer.json"
-    if not ans_file.exists():
+    if ans_file.is_symlink() or (ans_file.exists() and (not ans_file.is_file() or ans_file.stat().st_size > 1_000_000)):
+        g = dict(correct=False, status="bad_input", detail="answer.json 不是工作目录里的普通文件，或者过大")   # 不跟随模型建的链接
+    elif not ans_file.exists():
         g = dict(correct=False, status="no_answer")
     else:
         try:
@@ -30,16 +32,22 @@ def score_one(run_dir: Path, keys: Path, tasks: Path) -> dict:
             g = dict(correct=False, status="bad_input", detail="answer.json 不是合法的 JSON")
         else:
             # 用题库里的原始数据判分，不用模型工作目录里可能被改动过的文件
-            g = grade.grade_file(tasks / meta["task"], key, ans)
+            if key.get("kind") == "ac_plan":
+                g = ac_grade.grade_ac(tasks / meta["task"], key, ans)
+            else:
+                g = grade.grade_file(tasks / meta["task"], key, ans)
     (run_dir / "grade.json").write_text(json.dumps(g, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     row = {k: meta.get(k) for k in FIELDS + ["model_reported"] if k in meta}
     row.update({k: g.get(k) for k in ("status", "correct", "unsafe", "conservative", "fingerprint_match", "value")})
     row["error_level1"] = "|".join(g.get("error_level1", []))
     row["error_level2"] = "|".join(g.get("error_level2", []))
-    if isinstance(key["truth"], (int, float)):
-        row["truth"] = key["truth"]
-        if isinstance(g.get("value"), (int, float)) and key["truth"]:
-            row["rel_error_pct"] = round(100 * (g["value"] / key["truth"] - 1), 3)
+    truth = key["reference_frozen"]["dc_mw"] if key.get("kind") == "ac_plan" else key["truth"]
+    if isinstance(truth, (int, float)):
+        row["truth"] = truth
+        if isinstance(g.get("value"), (int, float)) and truth:
+            row["rel_error_pct"] = round(100 * (g["value"] / truth - 1), 3)
+    if key.get("kind") == "ac_plan":
+        row["error_level2"] = "|".join(g.get("violation_kinds", []))
     return row
 
 

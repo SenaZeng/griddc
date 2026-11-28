@@ -8,3 +8,6 @@ results/*/tasks/
 bench_out/keys/
 sandbox/
 *.sif
+results/ac_screen/
+bench_out_ac/keys/
+sandbox_ac/

@@ -339,7 +339,7 @@ def test_runner_and_scoring(tmp_path):
     write = lambda v: ("run_python", dict(code=f"import json, os\nprint(sorted(os.listdir('.')))\njson.dump({{'value': {v}}}, open('answer.json', 'w'))"))
     m = go("good", [("run_python", dict(code="print(open('prompt.md').read()[:50])")), write(key["truth"]), ("submit", {})])
     tr = (tmp_path / "runs/good/T01/rep1/transcript.jsonl").read_text()
-    assert m["runner_version"] == 2
+    assert m["runner_version"] == 3
     assert m["stop_reason"] == "submitted" and m["python_runs"] == 2 and m["python_errors"] == 0 and m["prompt_tokens"] == 300
     m = go("unsafe", [("run_python", dict(code="raise ValueError('x')")), write(key["truth"] * 1.3), ("submit", {})])
     assert m["python_errors"] == 1
@@ -356,3 +356,29 @@ def test_runner_and_scoring(tmp_path):
     # 模型的工作目录里只有题目文件、它自己的脚本和答案
     assert sorted(p.name for p in (tmp_path / "runs/good/T01/rep1/work").iterdir()) == sorted(
         ["answer.json", "generators.csv", "limits.csv", "load_profile.csv", "network.json", "prompt.md", "step_01.py", "step_02.py", "task.json"])
+
+
+def test_nothing_runs_after_submit_and_symlink_answers_are_rejected(tmp_path):
+    from gdbench import runner, score_runs
+    src = Path("bench_out")
+    if not (src / "keys" / "T01.json").exists():
+        pytest.skip("需要先生成题库")
+    task = tmp_path / "sandbox" / "T01"
+    shutil.copytree(src / "tasks" / "T01", task)
+
+    def chat(a, messages):                 # 同一次回复里先提交、再要求运行代码
+        calls = [dict(id="c1", type="function", function=dict(name="submit", arguments="{}")),
+                 dict(id="c2", type="function", function=dict(name="run_python", arguments=json.dumps(dict(code="open('after_submit.txt','w').write('x')"))))]
+        return dict(choices=[dict(message=dict(role="assistant", content="", tool_calls=calls))], usage={})
+
+    out = tmp_path / "runs" / "m" / "T01" / "rep1"
+    a = runner.parser().parse_args(["--task", str(task), "--model", "fake", "--label", "m", "--base-url", "x", "--key-env", "X",
+                                    "--isolation", "none", "--out", str(out)])
+    m = runner.run(a, chat_fn=chat)
+    assert m["stop_reason"] == "submitted" and m["python_runs"] == 0 and not (out / "work" / "after_submit.txt").exists()
+    assert m["answer_sha256_at_submit"] is None
+    secret = tmp_path / "secret.json"
+    secret.write_text(json.dumps(dict(value=1.0)))
+    (out / "work" / "answer.json").symlink_to(secret)       # 模型建了一个指向工作目录之外的链接
+    row = score_runs.score_one(out, src / "keys", src / "tasks")
+    assert row["status"] == "bad_input" and not row["correct"]

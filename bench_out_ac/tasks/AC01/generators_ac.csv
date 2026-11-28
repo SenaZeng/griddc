@@ -1,0 +1,11 @@
+unit_id,bus,matpower_bus,role,p_min_mw,p_max_mw,q_min_mvar,q_max_mvar
+gen_0,29,30,voltage_controlled,0,1040,140,400
+gen_1,31,32,voltage_controlled,0,725,150,300
+gen_2,32,33,voltage_controlled,0,652,0,250
+gen_3,33,34,voltage_controlled,0,508,0,167
+gen_4,34,35,voltage_controlled,0,687,-100,300
+gen_5,35,36,voltage_controlled,0,580,0,240
+gen_6,36,37,voltage_controlled,0,564,0,250
+gen_7,37,38,voltage_controlled,0,865,-150,300
+gen_8,38,39,voltage_controlled,0,1100,-100,300
+ext_grid_0,30,31,balancing,0,646,-100,300
