@@ -1,0 +1,10 @@
+import pandapower as pp, pandas as pd
+pd.set_option('display.width',200)
+net = pp.from_json('network.json')
+print(net.trafo.columns.tolist())
+print(net.trafo[['hv_bus','lv_bus','sn_mva','vk_percent','in_service']])
+print(net.load[['bus','p_mw']])
+print(net.gen[['bus','p_mw']])
+print(net.sgen[['bus','p_mw']])
+print(net.ext_grid)
+print('load total', net.load.p_mw.sum())

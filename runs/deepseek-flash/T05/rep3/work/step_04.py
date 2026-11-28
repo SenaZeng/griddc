@@ -1,0 +1,10 @@
+import pandapower as pp, json
+net = pp.from_json('network.json')
+print(net.line.columns.tolist())
+print(net.line[['from_bus','to_bus','length_km','in_service','std_type']])
+print(net.trafo.columns.tolist())
+print(net.trafo[['hv_bus','lv_bus','sn_mva','vk_percent','vkr_percent','in_service']])
+print(net.shunt)
+print(net.load[['bus','p_mw']])
+print(net.sn_mva)
+print(net.bus[['vn_kv']])

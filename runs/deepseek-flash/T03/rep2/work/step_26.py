@@ -1,0 +1,1 @@
+print(open('answer.json').read()); import os; print(os.listdir('.'))

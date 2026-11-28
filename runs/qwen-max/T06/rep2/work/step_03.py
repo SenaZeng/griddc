@@ -1,0 +1,12 @@
+import pandas as pd, pandapower as pp
+lim = pd.read_csv('limits.csv')
+print(lim.to_string())
+net = pp.from_json('network.json')
+print(net.load[['bus','p_mw']].to_string())
+print('total load', net.load.p_mw.sum())
+g = pd.read_csv('generators.csv')
+print('total pmax', g.p_max_mw.sum())
+print(net.trafo[['hv_bus','lv_bus','sn_mva','vn_hv_kv','vn_lv_kv','vk_percent','pfe_kw','i0_percent','shift_degree','tap_pos','tap_neutral','tap_side']].to_string())
+print(net.line[['from_bus','to_bus','length_km','r_ohm_per_km','x_ohm_per_km','c_nf_per_km','parallel']].to_string())
+print(net.bus.index.tolist())
+print(net.ext_grid)

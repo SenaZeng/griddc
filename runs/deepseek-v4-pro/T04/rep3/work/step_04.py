@@ -1,0 +1,15 @@
+import pandapower as pp
+net = pp.from_json('network.json')
+print(net.ext_grid.columns.tolist())
+print(net.ext_grid)
+print('trafo columns', net.trafo.columns.tolist())
+print(net.trafo[['hv_bus','lv_bus','sn_mva','vk_percent','vkr_percent','pfe_kw','i0_percent','shift_degree']].to_string())
+print(net.bus[['name','vn_kv']].to_string())
+print('load per bus')
+print(net.load.groupby('bus')['p_mw'].sum())
+print('total load', net.load.p_mw.sum())
+print('gen total max according csv')
+import pandas as pd
+gen = pd.read_csv('generators.csv')
+print(gen.groupby('bus').agg({'p_max_mw':['sum','count']}))
+print('sum max', gen.p_max_mw.sum())

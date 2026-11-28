@@ -1,0 +1,12 @@
+import pandapower as pp, numpy as np, json
+net=pp.from_json('network.json')
+pp.rundcpp(net, trafo_model='t', trafo_loading='power', check_connectivity=False, init='flat')
+print(net.res_bus[['p_mw','va_degree']])
+print(net.res_line[['p_from_mw','p_to_mw','loading_percent']].head())
+print(net.res_trafo[['p_hv_mw','p_lv_mw','loading_percent']].head())
+print(net.res_ext_grid)
+print(type(net['_ppc']))
+print(net['_ppc'].keys())
+print(net['_ppc']['internal'].keys())
+print(net['_ppc']['internal']['Bbus'].shape, net['_ppc']['internal']['Bf'].shape)
+print(net['_ppc']['internal']['Bbus'].toarray()[:5,:5])

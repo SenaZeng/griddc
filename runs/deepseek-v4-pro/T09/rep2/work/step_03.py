@@ -1,0 +1,11 @@
+import pandas as pd, json
+gens = pd.read_csv('generators.csv')
+lims = pd.read_csv('limits.csv')
+lp = pd.read_csv('load_profile.csv')
+print(gens.head(), gens.shape)
+print(gens.to_string())
+print(lims.head(), lims.shape)
+print(lims.to_string())
+print(lp.head(), lp.shape)
+print(lp.describe())
+print(open('task.json').read())

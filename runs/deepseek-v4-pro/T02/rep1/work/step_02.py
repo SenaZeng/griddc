@@ -1,0 +1,25 @@
+import pandapower as pp
+import pandas as pd
+import numpy as np
+from pathlib import Path
+print(Path('task.json').read_text())
+print('---generators---')
+print(pd.read_csv('generators.csv'))
+print('---limits---')
+print(pd.read_csv('limits.csv'))
+print('---load_profile---')
+print(pd.read_csv('load_profile.csv'))
+net=pp.from_json('network.json')
+print(net)
+print('bus')
+print(net.bus)
+print('gen')
+print(net.gen)
+print('sgen')
+print(net.sgen)
+print('load')
+print(net.load)
+print('line')
+print(net.line[['from_bus','to_bus','length_km','r_ohm_per_km','x_ohm_per_km','c_nf_per_km','max_i_ka','in_service']])
+print('trafo')
+print(net.trafo[['hv_bus','lv_bus','sn_mva','vn_hv_kv','vn_lv_kv','vk_percent','vkr_percent','pfe_kw','i0_percent','shift_degree','tap_side','tap_pos','in_service']])

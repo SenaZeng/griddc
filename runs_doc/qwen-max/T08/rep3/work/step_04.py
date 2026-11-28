@@ -1,0 +1,12 @@
+import pandas as pd, pandapower as pp
+pd.set_option('display.width', 200)
+g = pd.read_csv('generators.csv'); print(g.to_string())
+net = pp.from_json('network.json')
+print(net.load[['bus','p_mw','scaling','in_service']].to_string())
+print('total base load', net.load.p_mw.sum())
+print(net.sgen[['bus','p_mw','in_service']].to_string())
+print(net.gen[['bus','p_mw','in_service']].to_string())
+print(net.ext_grid)
+print(net.line[['from_bus','to_bus','x_ohm_per_km','length_km','in_service','parallel']].to_string())
+print(net.trafo[['hv_bus','lv_bus','vk_percent','sn_mva','in_service']].to_string())
+print('total cap', g.capacity_mw.sum() if 'capacity_mw' in g.columns else g)

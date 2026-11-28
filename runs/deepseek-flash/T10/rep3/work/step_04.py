@@ -1,0 +1,12 @@
+import pandapower as pp, pandas as pd, numpy as np
+print(pp.__version__)
+net = pp.from_json('network.json')
+print(net.shunt)
+print(net.load[['bus','p_mw']])
+print('load sum', net.load.p_mw.sum())
+gen = pd.read_csv('generators.csv')
+print(gen.groupby(gen.gen_id.str.split('_').str[0]).p_max_mw.agg(['count','sum']))
+print('GT', gen.p_max_mw.sum())
+print(net.gen[['bus','p_mw','max_p_mw','min_p_mw']])
+print(net.sgen[['bus','p_mw']].head(3))
+print(net.ext_grid[['bus','p_mw']])

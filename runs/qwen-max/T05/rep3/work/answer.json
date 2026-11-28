@@ -1,0 +1,12 @@
+{
+ "constraints": [
+  {
+   "branch": "line_5",
+   "outage": "line_21"
+  },
+  {
+   "branch": "line_5",
+   "outage": "trafo_0"
+  }
+ ]
+}

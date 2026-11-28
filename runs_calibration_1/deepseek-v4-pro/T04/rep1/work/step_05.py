@@ -1,0 +1,12 @@
+import pandapower as pp
+net=pp.from_json('network.json')
+pp.rundcpp(net, check_connectivity=False)
+print('res_line cols', net.res_line.columns.tolist())
+print(net.res_line.head())
+print('res_trafo cols', net.res_trafo.columns.tolist())
+print(net.res_trafo.head())
+print('res_ext_grid')
+print(net.res_ext_grid)
+print('res_bus')
+print(net.res_bus.head())
+print('res_bus cols', net.res_bus.columns.tolist())

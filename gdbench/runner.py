@@ -115,6 +115,8 @@ def chat(a, messages: list) -> dict:
 
 
 def run(a, chat_fn=chat) -> dict:
+    if chat_fn is chat and not os.environ.get(a.key_env):
+        raise SystemExit(f"环境变量 {a.key_env} 是空的。先在当前窗口里设置密钥，再启动。")
     task = Path(a.task).resolve()
     out = Path(a.out or f"runs/{a.label or a.model}/{task.name}/rep{a.rep}").resolve()
     if out.exists():
@@ -143,6 +145,7 @@ def run(a, chat_fn=chat) -> dict:
                 break
             resp = chat_fn(a, messages)
             m["turns"] += 1
+            m["model_reported"] = resp.get("model", m.get("model_reported"))   # 接口实际返回的模型标识
             u = resp.get("usage") or {}
             m["prompt_tokens"] += u.get("prompt_tokens", 0)
             m["completion_tokens"] += u.get("completion_tokens", 0)

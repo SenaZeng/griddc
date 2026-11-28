@@ -1,0 +1,10 @@
+import pandas as pd, pandapower as pp
+g = pd.read_csv('generators.csv')
+print(g.to_string())
+net = pp.from_json('network.json')
+print(net.trafo[['hv_bus','lv_bus','sn_mva','vk_percent','shift_degree','tap_pos','tap_neutral','tap_step_degree']].to_string())
+print(net.line[['from_bus','to_bus','length_km','r_ohm_per_km','x_ohm_per_km','in_service']].to_string())
+print('sgen\n', net.sgen[['bus','p_mw','in_service']].to_string())
+print('gen p\n', net.gen[['bus','p_mw','in_service']].to_string())
+print('shunt\n', net.shunt)
+print('load total', net.load.p_mw.sum())

@@ -1,0 +1,11 @@
+import pandapower as pp, pandas as pd
+net = pp.from_json('network.json')
+print(net)
+print(net.bus)
+print(net.load)
+print(net.line[['from_bus','to_bus','length_km','x_ohm_per_km','c_nf_per_km','max_i_ka','in_service']])
+print(net.trafo)
+print(net.ext_grid)
+print(net.switch if hasattr(net,'switch') else 'no switch')
+print(net.gen)
+print(net.sgen)

@@ -1,0 +1,10 @@
+import pandapower as pp, pandas as pd, numpy as np, json
+net = pp.from_json('network.json')
+print(net)
+print(net.bus)
+print(net.load)
+print(net.line[['from_bus','to_bus','x','r','length_km','max_i_ka']])
+print(net.trafo)
+print(net.gen)
+print(net.sgen)
+print(net.ext_grid)

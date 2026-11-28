@@ -1,0 +1,1 @@
+print(open('network.json').read()[:2000])

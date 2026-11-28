@@ -1,0 +1,16 @@
+import pandapower as pp, numpy as np, pandas as pd, json
+net = pp.from_json('network.json')
+gens = pd.read_csv('generators.csv')
+pp.rundcpp(net)
+ppc = net._ppc
+print('baseMVA', ppc['baseMVA'])
+print('bus PD sum MW', ppc['bus'][:,2].sum()*ppc['baseMVA'])
+print('net.load sum', net.load.p_mw.sum())
+print('gens pmax total', gens.p_max_mw.sum())
+print('ppc bus i', ppc['bus'][:,0])
+print('ppc bus PD MW', np.round(ppc['bus'][:,2]*ppc['baseMVA'],3))
+print('branch status', ppc['branch'][:,10].astype(int))
+print('F,T', ppc['branch'][:,0].astype(int), ppc['branch'][:,1].astype(int))
+print('BR_X', ppc['branch'][:,3])
+print('shift', ppc['branch'][:,9])
+print('ppc gen', ppc['gen'])

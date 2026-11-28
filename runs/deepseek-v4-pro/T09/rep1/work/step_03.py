@@ -1,0 +1,15 @@
+import pandapower as pp
+import pandas as pd, numpy as np
+net = pp.from_json('network.json')
+print(net)
+print('buses', net.bus)
+print('lines', net.line[['from_bus','to_bus','length_km','r_ohm_per_km','x_ohm_per_km','c_nf_per_km','max_i_ka']].head())
+print('trafo', net.trafo[['hv_bus','lv_bus','sn_mva','vk_percent','vkr_percent','pfe_kw','i0_percent','shift_degree','tap_side','tap_pos','tap_neutral','tap_min','tap_max']].head())
+print('load', net.load[['bus','p_mw','q_mvar']].head())
+print('sgen', net.sgen[['bus','p_mw','q_mvar','max_p_mw','min_p_mw']].head())
+print('gen', net.gen[['bus','p_mw','vm_pu','max_p_mw','min_p_mw']].head())
+print('ext_grid', net.ext_grid[['bus','vm_pu','max_p_mw','min_p_mw']].head())
+print('line count', len(net.line), 'trafo count', len(net.trafo))
+print('load bus sum', net.load.groupby('bus').p_mw.sum())
+print('total load', net.load.p_mw.sum())
+print('gensum', pd.read_csv('generators.csv').p_max_mw.sum())

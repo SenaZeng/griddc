@@ -1,0 +1,10 @@
+import pandapower as pp, pandas as pd, numpy as np
+pd.set_option('display.width',200); pd.set_option('display.max_columns',50)
+net = pp.from_json('network.json')
+print(net.line.columns.tolist())
+print(net.line[['from_bus','to_bus','length_km','parallel','df','in_service']])
+print(net.line_geodata if hasattr(net,'line_geodata') else 'no geo')
+print(net.std_types if hasattr(net,'std_types') else '')
+print(net.trafo.T)
+print(net.shunt)
+print(net.load[['bus','p_mw']])

@@ -1,0 +1,10 @@
+import pandapower as pp, pandas as pd
+net = pp.from_json('network.json')
+print(net)
+print(net.bus)
+print(net.load)
+print(net.gen)
+print(net.ext_grid)
+print(net.line[['from_bus','to_bus','in_service']])
+print(net.trafo[['hv_bus','lv_bus','in_service']])
+print(net.sgen[['bus','p_mw','in_service']] if len(net.sgen) else 'no sgen')

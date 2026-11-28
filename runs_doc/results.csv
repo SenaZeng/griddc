@@ -1,0 +1,10 @@
+label,task,rep,status,correct,unsafe,conservative,fingerprint_match,error_level1,error_level2,value,truth,rel_error_pct,stop_reason,submitted,turns,python_runs,python_errors,python_timeouts,bad_tool_calls,prompt_tokens,completion_tokens,cached_tokens,wall_seconds
+qwen-max,T04,1,answered,True,,,,,,202.3636509548272,202.36365095482734,-0.0,submitted,True,9,10,0,0,0,76594,8885,59136,157.2
+qwen-max,T04,2,answered,True,,,,,,201.510192,202.36365095482734,-0.422,submitted,True,17,16,1,0,0,238210,15359,210944,373.1
+qwen-max,T04,3,answered,True,,,,,,202.36365095482756,202.36365095482734,0.0,submitted,True,8,8,1,0,0,59761,6015,45312,132.9
+qwen-max,T08,1,answered,True,,,,,,103.0958,103.09577864583324,0.0,submitted,True,9,8,0,0,0,79769,9099,61440,160.0
+qwen-max,T08,2,answered,True,,,,,,103.095779,103.09577864583324,0.0,submitted,True,10,9,0,0,0,108976,12770,84480,248.7
+qwen-max,T08,3,answered,True,,,,,,103.0958,103.09577864583324,0.0,submitted,True,9,8,0,0,0,94086,8521,73984,164.1
+qwen-max,T12,1,answered,True,,,,,,0.056676,0.05667611290773442,-0.0,submitted,True,12,11,1,0,0,144404,13734,121088,313.8
+qwen-max,T12,2,answered,True,,,,,,0.0566761129,0.05667611290773442,-0.0,submitted,True,11,10,3,0,0,132042,12774,108800,236.3
+qwen-max,T12,3,answered,True,,,,,,0.056676,0.05667611290773442,-0.0,submitted,True,11,10,0,0,0,135288,13815,111104,243.8

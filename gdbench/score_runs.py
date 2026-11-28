@@ -32,7 +32,7 @@ def score_one(run_dir: Path, keys: Path, tasks: Path) -> dict:
             # 用题库里的原始数据判分，不用模型工作目录里可能被改动过的文件
             g = grade.grade_file(tasks / meta["task"], key, ans)
     (run_dir / "grade.json").write_text(json.dumps(g, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
-    row = {k: meta.get(k) for k in FIELDS if k in meta}
+    row = {k: meta.get(k) for k in FIELDS + ["model_reported"] if k in meta}
     row.update({k: g.get(k) for k in ("status", "correct", "unsafe", "conservative", "fingerprint_match", "value")})
     row["error_level1"] = "|".join(g.get("error_level1", []))
     row["error_level2"] = "|".join(g.get("error_level2", []))
@@ -59,7 +59,7 @@ def main():
     if not rows:
         raise SystemExit("没有找到运行记录")
     with open(Path(a.runs) / "results.csv", "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=FIELDS)
+        w = csv.DictWriter(f, fieldnames=FIELDS + ["model_reported"], extrasaction="ignore")
         w.writeheader()
         w.writerows(rows)
     by = defaultdict(list)
@@ -78,6 +78,20 @@ def main():
             print(f"   各轮正确率：{', '.join(f'{x:.0f}%' for x in rates)}；均值 {statistics.mean(rates):.1f}%，标准差 {statistics.stdev(rates):.1f}")
         print(f"   平均每次：{statistics.mean(r['turns'] for r in rs):.1f} 轮，输入 {statistics.mean(r['prompt_tokens'] for r in rs) / 1000:.0f}k、"
               f"输出 {statistics.mean(r['completion_tokens'] for r in rs) / 1000:.0f}k token，{statistics.mean(r['wall_seconds'] for r in rs):.0f} 秒")
+        wrong = [r for r in rs if not r["correct"]]
+        if wrong:
+            answered = [r for r in wrong if r["status"] == "answered"]
+            fm = defaultdict(int)
+            for r in answered:
+                fm[r.get("fingerprint_match") or "不适用"] += 1
+            print(f"   错误 {len(wrong)} 次：算出了数但不对 {len(answered)}（其中不安全 {sum(bool(r.get('unsafe')) for r in answered)}，"
+                  f"保守 {sum(bool(r.get('conservative')) for r in answered)}）；没交答案 {sum(r['status'] == 'no_answer' for r in wrong)}；"
+                  f"格式不合法 {sum(r['status'] == 'bad_input' for r in wrong)}")
+            if answered:
+                print("   错误指纹命中：" + "，".join(f"{k} {v}" for k, v in sorted(fm.items())))
+        ids = sorted({str(r.get("model_reported")) for r in rs if r.get("model_reported")})
+        if ids:
+            print("   接口返回的模型标识：" + "，".join(ids))
         per_task = defaultdict(list)
         for r in rs:
             per_task[r["task"]].append(r)

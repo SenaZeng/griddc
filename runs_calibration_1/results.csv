@@ -1,0 +1,6 @@
+label,task,rep,status,correct,unsafe,conservative,fingerprint_match,error_level1,error_level2,value,truth,rel_error_pct,stop_reason,submitted,turns,python_runs,python_errors,python_timeouts,bad_tool_calls,prompt_tokens,completion_tokens,cached_tokens,wall_seconds
+deepseek-v4-pro,T01,1,answered,True,,,,,,246.22997500016953,246.22997499999983,0.0,submitted,True,21,25,1,0,0,375181,17473,359552,450.4
+deepseek-v4-pro,T04,1,no_answer,False,,,,,,,202.36365095482734,,max_turns,False,30,30,3,0,0,607150,21940,587392,562.5
+deepseek-v4-pro,T08,1,answered,True,,,,,,103.09577864583304,103.09577864583324,-0.0,submitted,True,22,21,1,0,0,419559,23494,409472,572.9
+qwen-max,T01,1,answered,True,,,,,,246.23,246.22997499999983,0.0,submitted,True,6,6,0,0,0,29231,4021,18688,77.5
+qwen-max,T04,1,answered,True,,,,,,202.36365095482765,202.36365095482734,0.0,submitted,True,12,11,4,0,0,129078,9643,109312,166.5

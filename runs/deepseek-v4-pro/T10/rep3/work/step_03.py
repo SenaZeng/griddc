@@ -1,0 +1,15 @@
+import pandas as pd, json
+gens = pd.read_csv('generators.csv')
+limits = pd.read_csv('limits.csv')
+load_profile = pd.read_csv('load_profile.csv')
+print(gens.head(), gens.shape)
+print(gens.describe())
+print('gen max sum', gens.max_mw.sum())
+print(limits.head(), limits.shape)
+print(limits.columns)
+print(limits.describe())
+print(load_profile.head(), load_profile.shape)
+print('h min max', load_profile.h.min(), load_profile.h.max(), load_profile.h.sum())
+print('task.json:')
+with open('task.json') as f:
+    print(f.read())

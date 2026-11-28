@@ -1,0 +1,13 @@
+import pandas as pd, pandapower as pp, numpy as np
+net = pp.from_json('network.json')
+print(net.gen.to_string())
+print(net.load[['bus','p_mw','in_service']].to_string())
+print('total load', net.load.p_mw.sum())
+g = pd.read_csv('generators.csv')
+print('total cap', g.p_max_mw.sum())
+print('gen buses match:', list(net.gen.bus)==list(g[g.gen_id.str.startswith('gen_')].bus))
+print('sgen buses match:', list(net.sgen.bus)==list(g[g.gen_id.str.startswith('sgen')].bus))
+print('sgen caps match:', list(net.sgen.p_mw)==list(g[g.gen_id.str.startswith('sgen')].p_max_mw))
+print('gen caps:', list(net.gen.p_mw))
+print(net.trafo[['hv_bus','lv_bus','sn_mva','vk_percent','shift_degree','tap_pos','tap_step_percent','tap_side']].to_string())
+print('other elements:', [k for k in net.keys() if isinstance(net[k], pd.DataFrame) and len(net[k])>0])

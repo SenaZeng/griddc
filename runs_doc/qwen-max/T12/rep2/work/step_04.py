@@ -1,0 +1,12 @@
+import pandapower as pp, pandas as pd, numpy as np
+net = pp.from_json('network.json')
+print(net.load[['bus','p_mw']].to_string())
+print(net.sgen[['bus','p_mw','in_service']].to_string())
+print(net.gen[['bus','p_mw','in_service','slack']].to_string())
+print(net.ext_grid[['bus','p_mw']].to_string())
+g = pd.read_csv('generators.csv')
+print('total cap', g.p_max_mw.sum())
+print('total base load', net.load.p_mw.sum())
+print(net.line[['from_bus','to_bus','in_service']].to_string())
+print(net.trafo[['hv_bus','lv_bus','in_service']].to_string())
+print(net.shunt)

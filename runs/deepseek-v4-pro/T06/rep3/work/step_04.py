@@ -1,0 +1,13 @@
+import pandapower as pp, pandas as pd
+net=pp.from_json('network.json')
+pd.set_option('display.max_rows', None)
+pd.set_option('display.width', 200)
+print('gen columns', net.gen.columns.tolist())
+print(net.gen[['name','bus','p_mw','max_p_mw','min_p_mw','in_service']])
+print('sgen')
+print(net.sgen[['name','bus','p_mw','max_p_mw','min_p_mw','in_service']])
+print('load')
+print(net.load[['name','bus','p_mw','in_service']])
+print('shunt', net.shunt[['bus','p_mw','q_mvar','in_service']])
+print('poly_cost')
+print(net.poly_cost[['element','et','u1','u2']].head())

@@ -1,0 +1,11 @@
+{
+ "correct": true,
+ "status": "answered",
+ "value": 103.09577864583346,
+ "abs_err": 2.2737367544323206e-13,
+ "rel_err": 2.20546057685187e-15,
+ "value_correct": true,
+ "rigid_value_reported": 77.7768750000001,
+ "rigid_value_correct": true,
+ "reported_gain_pct": 32.553
+}

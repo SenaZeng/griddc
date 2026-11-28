@@ -1,0 +1,12 @@
+import pandas as pd, pandapower as pp
+pd.set_option('display.width',200); pd.set_option('display.max_columns',50)
+lim = pd.read_csv('limits.csv'); print(lim.tail(10))
+print(pd.read_csv('load_profile.csv'))
+net = pp.from_json('network.json')
+print(net.load.to_string())
+print(net.sgen.to_string() if len(net.sgen) else 'no sgen')
+print(net.line[['from_bus','to_bus','length_km','x_ohm_per_km','r_ohm_per_km','c_nf_per_km','in_service','parallel']].to_string())
+print(net.trafo[['hv_bus','lv_bus','sn_mva','vk_percent','vkr_percent','tap_pos','tap_neutral','tap_step_percent','shift_degree','in_service']].to_string())
+print(net.bus.vn_kv.to_string())
+print(net.ext_grid.to_string())
+print(net.gen[['bus','p_mw']].to_string())

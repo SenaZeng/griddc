@@ -1,0 +1,10 @@
+import pandapower as pp, pandas as pd, numpy as np
+pd.set_option('display.width',200); pd.set_option('display.max_columns',50)
+net = pp.from_json('network.json')
+print(net.line[['from_bus','to_bus','x','r','in_service']].to_string())
+print(net.trafo.to_string())
+print(net.shunt.to_string())
+print(net.load[['bus','p_mw']].to_string())
+print("total load", net.load.p_mw.sum())
+print(net.sgen[['bus','p_mw']].to_string())
+print(net.gen[['bus','p_mw','max_p_mw']].to_string())

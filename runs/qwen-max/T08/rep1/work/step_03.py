@@ -1,0 +1,10 @@
+import pandapower as pp
+net = pp.from_json('network.json')
+print(net)
+print('buses', net.bus)
+print('load', net.load)
+print('gen', net.gen)
+print('ext_grid', net.ext_grid)
+print('sgen', net.sgen)
+print('line', net.line)
+print('trafo', net.trafo)

@@ -1,0 +1,10 @@
+{
+ "correct": true,
+ "status": "answered",
+ "value": 201.510192,
+ "abs_err": -0.8534589548273459,
+ "rel_err": -0.004217451853632842,
+ "value_correct": true,
+ "dispatch_feasible": true,
+ "dispatch_violations": []
+}

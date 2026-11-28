@@ -1,0 +1,10 @@
+import pandapower as pp, numpy as np, pandas as pd, json
+net = pp.from_json('network.json')
+print(net.bus)
+print(net.load)
+print(net.line[['from_bus','to_bus','in_service']])
+print(net.trafo[['hv_bus','lv_bus','in_service']])
+print(net.ext_grid)
+print(net.gen)
+print(net.sgen)
+print('trafo shift', net.trafo[['sn_mva','vn_hv_kv','vn_lv_kv','shift_degree','tap_pos']] if 'tap_pos' in net.trafo else net.trafo)

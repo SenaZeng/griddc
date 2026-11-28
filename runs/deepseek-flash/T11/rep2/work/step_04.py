@@ -1,0 +1,10 @@
+import pandapower as pp, pandas as pd, numpy as np
+pd.set_option('display.width',250); pd.set_option('display.max_columns',50)
+net = pp.from_json('network.json')
+print(net.line.columns.tolist())
+print(net.line)
+print(net.trafo.T)
+print(net.gen)
+print(net.sgen.head(3))
+print(net.ext_grid)
+print(net.shunt)

@@ -1,0 +1,11 @@
+import pandapower as pp, pandas as pd
+net=pp.from_json('network.json')
+print('lines:')
+print(net.line[['name','from_bus','to_bus','in_service']].to_string())
+print('\ntrafos:')
+print(net.trafo[['name','hv_bus','lv_bus','in_service']].to_string())
+print('\nlimits full:')
+limits=pd.read_csv('limits.csv')
+print(limits.to_string())
+print('\ngens full:')
+print(pd.read_csv('generators.csv').to_string())

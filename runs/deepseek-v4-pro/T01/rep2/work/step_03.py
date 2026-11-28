@@ -1,0 +1,13 @@
+import pandas as pd
+gen = pd.read_csv('generators.csv')
+limits = pd.read_csv('limits.csv')
+profile = pd.read_csv('load_profile.csv')
+print('gen csv')
+print(gen.to_string())
+print('limits shape', limits.shape)
+print(limits.head())
+print(limits.tail())
+print(limits.describe(include='all'))
+print('profile')
+print(profile.to_string())
+print(open('task.json').read())

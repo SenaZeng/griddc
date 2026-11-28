@@ -1,0 +1,12 @@
+import pandapower as pp, pandas as pd
+net = pp.from_json('network.json')
+print(net.bus)
+print(net.load)
+print(net.gen)
+print(net.line)
+print(net.trafo)
+print(pd.read_csv('generators.csv'))
+print(pd.read_csv('limits.csv'))
+print(pd.read_csv('load_profile.csv'))
+print(open('task.json').read())
+print(net.ext_grid)

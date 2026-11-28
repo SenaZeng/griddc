@@ -1,0 +1,1 @@
+print(open('grid_code.md', encoding='utf-8').read())

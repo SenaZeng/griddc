@@ -1,0 +1,10 @@
+{
+ "status": "answered",
+ "feasible": true,
+ "schedule_violations": [],
+ "network_violations": [],
+ "deferred_mwh": 235.5119674396435,
+ "optimality_gap": 4.713358450101093e-05,
+ "correct": true,
+ "score": 1.0
+}

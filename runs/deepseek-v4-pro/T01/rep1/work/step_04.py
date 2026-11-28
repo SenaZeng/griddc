@@ -1,0 +1,15 @@
+import pandapower as pp, pandas as pd, numpy as np, json, math
+net = pp.from_json('network.json')
+gens = pd.read_csv('generators.csv')
+limits = pd.read_csv('limits.csv')
+loads = net.load
+print('sum load p', loads.p_mw.sum())
+print('gens columns', gens.columns.tolist())
+print('sum p_max', gens['p_max_mw'].sum())
+print('gens types counts')
+print(gens['gen_id'].str.extract(r'([a-z]+)')[0].value_counts())
+print('load at bus 8', loads[loads.bus==8].p_mw.sum())
+print('loads bus sums')
+print(loads.groupby('bus').p_mw.sum().to_dict())
+print('gens bus sums')
+print(gens.groupby('bus').p_max_mw.sum().to_dict())

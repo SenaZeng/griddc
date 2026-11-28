@@ -1,0 +1,23 @@
+import pandapower as pp
+import pandas as pd
+net = pp.from_json('network.json')
+print('loads per bus')
+print(net.load.groupby('bus')['p_mw'].sum())
+print('sgen per bus')
+print(net.sgen.groupby('bus')['p_mw'].sum())
+print('gen per bus')
+print(net.gen.groupby('bus')['p_mw'].sum())
+print('ext_grid per bus', net.ext_grid[['bus','p_mw','min_p_mw','max_p_mw']])
+print('bus index/name')
+print(net.bus[['name','vn_kv']])
+print('line params from/to')
+print(net.line[['from_bus','to_bus','length_km','r_ohm_per_km','x_ohm_per_km','c_nf_per_km','max_i_ka','parallel','df']])
+print(net.trafo[['hv_bus','lv_bus','sn_mva','vk_percent','vkr_percent','pfe_kw','i0_percent','shift_degree','tap_side','tap_pos','tap_neutral','tap_min','tap_max']])
+# DC powerflow baseline with net's gen/sgen/ext grid? run
+pp.rundcpp(net, trafo_model='pi', check_connectivity=False)
+print('res_bus')
+print(net.res_bus[['p_mw','va_degree']])
+print('res_line')
+print(net.res_line[['p_from_mw','p_to_mw','loading_percent']])
+print('res_trafo')
+print(net.res_trafo[['p_hv_mw','p_lv_mw','loading_percent']])

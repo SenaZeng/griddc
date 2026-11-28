@@ -1,0 +1,12 @@
+import pandas as pd, json, pandapower as pp
+print(open('task.json').read())
+g=pd.read_csv('generators.csv'); print(g)
+lim=pd.read_csv('limits.csv'); print(lim.head(20), len(lim))
+lp=pd.read_csv('load_profile.csv'); print(lp.head(), lp.describe())
+net=pp.from_json('network.json')
+print(net.bus)
+print(net.load)
+print(net.gen)
+print(net.ext_grid)
+print(net.line[['from_bus','to_bus','length_km','max_i_ka','parallel']])
+print(net.trafo)
