@@ -1,1 +1,0 @@
-print(open('grid_code.md').read())

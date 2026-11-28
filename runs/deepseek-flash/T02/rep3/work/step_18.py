@@ -1,1 +1,0 @@
-print(open('answer.json').read()[:120])

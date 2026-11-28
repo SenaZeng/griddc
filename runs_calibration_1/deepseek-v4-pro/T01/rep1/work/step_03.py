@@ -1,1 +1,0 @@
-print(open('task.json').read())

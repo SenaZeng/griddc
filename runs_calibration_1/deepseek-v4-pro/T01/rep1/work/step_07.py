@@ -1,1 +1,0 @@
-print(open('load_profile.csv').read())

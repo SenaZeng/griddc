@@ -1,8 +1,0 @@
-{
- "correct": true,
- "status": "answered",
- "value": 246.22997500016953,
- "abs_err": 1.6970602700894233e-10,
- "rel_err": 6.892175780342846e-13,
- "value_correct": true
-}

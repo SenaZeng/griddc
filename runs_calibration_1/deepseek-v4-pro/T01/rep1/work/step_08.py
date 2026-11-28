@@ -1,1 +1,0 @@
-print(open('step_01.py').read())

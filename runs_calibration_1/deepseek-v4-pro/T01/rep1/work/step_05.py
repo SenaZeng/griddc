@@ -1,1 +1,0 @@
-print(open('generators.csv').read())
