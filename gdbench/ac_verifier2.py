@@ -31,6 +31,13 @@ class ACVerifier2:
         if not (n.bus.in_service.all() and n.line.in_service.all() and n.trafo.in_service.all() and n.load.in_service.all()
                 and n.gen.in_service.all() and len(n.ext_grid) == 1):
             raise NotImplementedError("第二套校验器要求全部元件在运行，且只有一个平衡机")
+        def _all(df, col, value):                        # 列不存在或为空值按默认处理
+            return col not in df.columns or all((v != v) or abs(float(v) - value) < 1e-12 for v in df[col])
+        if not all(_all(n.load, c, 0.0) for c in ("const_z_p_percent", "const_z_q_percent", "const_i_p_percent", "const_i_q_percent", "const_z_percent", "const_i_percent")):
+            raise NotImplementedError("第二套校验器只支持恒功率负荷")
+        if not (_all(n.gen, "scaling", 1.0) and _all(n.line, "df", 1.0) and _all(n.trafo, "df", 1.0) and _all(n.trafo, "shift_degree", 0.0)
+                and _all(n.trafo, "tap_step_degree", 0.0) and _all(n.ext_grid, "va_degree", 0.0)):
+            raise NotImplementedError("第二套校验器不支持：机组出力缩放、线路或变压器降额系数、移相、平衡机相角不为零")
         self.sbase, self.fhz = float(n.sn_mva), float(n.f_hz)
         self.buses = [int(b) for b in n.bus.index]
         self.pos = {b: k for k, b in enumerate(self.buses)}

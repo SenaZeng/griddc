@@ -48,4 +48,9 @@ if a.min_dc is not None:
     flat = {r["method"]: r.get("dc_mw") for r in results if r["start"] == "flat" and r.get("found") and r.get("converged") and r.get("verified")}
     ok = bool(flat) and all(v >= a.min_dc for v in flat.values())
     print(f"  回归门槛 {a.min_dc} MW（平启动）：{flat} -> {'达到' if ok else '未达到'}")
-(out / "acceptance.json").write_text(json.dumps(dict(acceptance=acc, task_dir=str(a.task_dir)), indent=1), encoding="utf-8")
+gate = None
+if a.min_dc is not None:
+    gate = ok and set(flat) == set(a.methods)                # 每种方法的平启动都要有经确认的结果并达到门槛
+(out / "acceptance.json").write_text(json.dumps(dict(acceptance=acc, regression_gate=gate, task_dir=str(a.task_dir)), indent=1), encoding="utf-8")
+if not acc["passed"] or gate is False:
+    raise SystemExit(1)                                      # 验收或回归门槛没过：以非零状态退出，后面的步骤不再进行

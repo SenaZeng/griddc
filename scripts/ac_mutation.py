@@ -9,9 +9,18 @@
   对照组  bench_tests/test_audit_kill.py 和 test_ac2.py 里的合并判定测试：预期结果来自另一套校验器或事先定好的逻辑。
 报告里分别写明每种改法被哪一组发现。
 
-用法：python scripts/ac_mutation.py <结果目录> [--workers 4] [--only 关键字]
+每次测试失败都要分清是哪一种：
+  断言失败      测试里的预期与结果不符。这是真正的"被发现"。
+  改动引起的报错  改坏的程序自己抛出了异常（例如少了一个状态导致取不到数据）。也算"被发现"，但单独标出。
+  环境问题      找不到文件、模块导入失败、权限问题等，与改动无关。不算"被发现"，记为异常，脚本以非零状态退出。
+另有一项空白对照：把未改动的程序同样复制到临时目录去跑，两组测试必须全部通过，否则脚本立即停止。
+
+退出状态：正式模式下有漏网或异常则非零；--old 模式（统计审计之前的测试能发现多少）只在出现异常时非零，已知的漏网不算失败。
+
+用法：python scripts/ac_mutation.py <结果目录> [--workers 4] [--only 关键字] [--ids A01,B02] [--old]
 """
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -19,12 +28,14 @@ import subprocess
 import sys
 import tempfile
 import time
+import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 A, B, D = "ac_verifier.py", "ac_verifier2.py", "ac_dual.py"
 OLD_ONLY = False
+SNAPSHOT = None      # 开始时把程序和测试拍一份快照，空白对照和所有改法都从快照复制：运行期间有人改动源文件也不影响结果
 
 # (编号, 文件, 类别, 说明, 原文, 改成)
 M = [
@@ -138,7 +149,7 @@ M = [
     ("D07", D, "其他", "不收敛被当作合规", 'status, reason = "unconfirmed", "有情形潮流不收敛，且没有共同确认的越限"', 'status, reason = "feasible", "有情形潮流不收敛，且没有共同确认的越限"'),
 ]
 
-HAND = ["bench_tests/test_audit_hand.py", "-k", "not reference_solver and not analytic_method and not three_bus"]
+HAND = ["bench_tests/test_audit_hand.py", "-k", "not reference_solver and not analytic_method and not bounded_step and not three_bus"]
 CROSS = ["bench_tests/test_audit_kill.py", "bench_tests/test_ac2.py", "-k",
          "reference_plan or all_states_in_one or both_ends or nonconvergence_is_reported or input_range or decision_priority or compare_reports or malformed"]
 
@@ -148,37 +159,75 @@ OLD = ["bench_tests/test_ac.py", "bench_tests/test_ac2.py", "-k",
        "not relaxation and not regression and not nested and not restart and not random_starts and not derivatives and not radius and not restore"]
 
 
+ENV_ERRORS = ("FileNotFoundError", "ModuleNotFoundError", "ImportError", "PermissionError", "NotADirectoryError", "IsADirectoryError",
+              "OSError", "MemoryError", "TimeoutError", "fixture", "GDB_AUDIT_PLAN")
+
+
 def run_tests(pkg_root, tests, plan_file):
+    """在 pkg_root 下运行一组测试。返回 dict(outcome, test, exc, message)。
+    outcome：passed / assert（断言失败）/ mutant_error（程序自己报错）/ environment（环境问题）/ abnormal（pytest 没有正常跑完）。"""
+    plan_file = Path(plan_file)
+    assert plan_file.is_absolute() and plan_file.exists(), plan_file
+    xml = Path(pkg_root) / f"junit_{abs(hash(tuple(tests)))}.xml"
     env = dict(os.environ, PYTHONPATH=str(pkg_root), GDB_AUDIT_PLAN=str(plan_file), PYTHONDONTWRITEBYTECODE="1")
-    p = subprocess.run([sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "-W", "ignore"] + tests,
+    p = subprocess.run([sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "-W", "ignore", f"--junitxml={xml}"] + tests,
                        cwd=pkg_root, env=env, capture_output=True, text=True)
-    first = next((ln.split(" ")[1].split("::")[-1] for ln in p.stdout.splitlines() if ln.startswith("FAILED") or ln.startswith("ERROR")), None)
-    return p.returncode, first, p.stdout[-600:]
+    if p.returncode == 0:
+        return dict(outcome="passed", test=None, exc=None, message="")
+    if p.returncode != 1 or not xml.exists():
+        return dict(outcome="abnormal", test=None, exc=f"pytest 退出码 {p.returncode}", message=(p.stdout + p.stderr)[-800:])
+    for case in ET.parse(xml).getroot().iter("testcase"):
+        for kind in ("failure", "error"):
+            node = case.find(kind)
+            if node is None:
+                continue
+            msg, text = node.get("message") or "", node.text or ""
+            exc = msg.split(":")[0].strip().split(".")[-1] or "?"
+            where = "准备阶段" if kind == "error" else "测试本体"
+            if any(e in msg for e in ENV_ERRORS) or "failed on setup" in msg and any(e in text for e in ENV_ERRORS):
+                outcome = "environment"
+            elif kind == "failure" and (exc.startswith("AssertionError") or exc.startswith("assert") or msg.startswith("assert")):
+                outcome = "assert"
+            else:
+                outcome = "mutant_error"
+            return dict(outcome=outcome, test=case.get("name"), exc=f"{where}：{exc}", message=(msg + "\n" + text)[-800:])
+    return dict(outcome="abnormal", test=None, exc="退出码 1 但没有找到失败的测试", message=(p.stdout + p.stderr)[-800:])
+
+
+def make_copy(tag, mutant=None):
+    """把程序和测试复制到一个临时目录；mutant 不为空时在副本里做那一处替换。"""
+    tmp = Path(tempfile.mkdtemp(prefix=f"mut_{tag}_"))
+    for d in ("gdbench", "griddc", "bench_tests"):
+        shutil.copytree((SNAPSHOT or ROOT) / d, tmp / d, ignore=shutil.ignore_patterns("__pycache__"))
+    if mutant is not None:
+        mid, fname, _, _, old, new = mutant
+        f = tmp / "gdbench" / fname
+        src = f.read_text(encoding="utf-8")
+        if src.count(old) != 1:
+            raise SystemExit(f"{mid}：要替换的文字在 {fname} 里出现了 {src.count(old)} 次，应当恰好 1 次")
+        f.write_text(src.replace(old, new), encoding="utf-8")
+        assert f.read_text(encoding="utf-8") != src
+    return tmp
+
+
+KILL = ("assert", "mutant_error")
 
 
 def one(m, plan_file):
-    mid, fname, cat, desc, old, new = m
-    tmp = Path(tempfile.mkdtemp(prefix=f"mut_{mid}_"))
-    shutil.copytree(ROOT / "gdbench", tmp / "gdbench", ignore=shutil.ignore_patterns("__pycache__"))
-    shutil.copytree(ROOT / "griddc", tmp / "griddc", ignore=shutil.ignore_patterns("__pycache__"))
-    shutil.copytree(ROOT / "bench_tests", tmp / "bench_tests", ignore=shutil.ignore_patterns("__pycache__"))
-    f = tmp / "gdbench" / fname
-    src = f.read_text(encoding="utf-8")
-    if src.count(old) != 1:
-        raise SystemExit(f"{mid}：要替换的文字在 {fname} 里出现了 {src.count(old)} 次，应当恰好 1 次")
-    f.write_text(src.replace(old, new), encoding="utf-8")
+    mid, fname, cat, desc, _, _ = m
+    tmp = make_copy(mid, m)
     t0 = time.time()
-    t0 = time.time()
-    if OLD_ONLY:
-        rc, by, tail = run_tests(tmp, OLD, plan_file)
-        shutil.rmtree(tmp, ignore_errors=True)
-        return dict(id=mid, file=fname, category=cat, change=desc, killed_by_old=rc == 1, old_test=by, abnormal=[tail] if rc not in (0, 1) else [], seconds=round(time.time() - t0, 1))
-    rc_h, by_h, tail_h = run_tests(tmp, HAND, plan_file)
-    rc_c, by_c, tail_c = run_tests(tmp, CROSS, plan_file)
+    groups = dict(old=OLD) if OLD_ONLY else dict(hand=HAND, cross=CROSS)
+    res = {k: run_tests(tmp, tests, plan_file) for k, tests in groups.items()}
     shutil.rmtree(tmp, ignore_errors=True)
-    bad = [t for rc, t in ((rc_h, tail_h), (rc_c, tail_c)) if rc not in (0, 1)]
-    return dict(id=mid, file=fname, category=cat, change=desc, killed_by_hand=rc_h == 1, hand_test=by_h, killed_by_cross=rc_c == 1, cross_test=by_c,
-                killed=rc_h == 1 or rc_c == 1, abnormal=bad[:1], seconds=round(time.time() - t0, 1))
+    out = dict(id=mid, file=fname, category=cat, change=desc, seconds=round(time.time() - t0, 1), evidence=res,
+               abnormal=[k for k, r in res.items() if r["outcome"] in ("environment", "abnormal")])
+    if OLD_ONLY:
+        out.update(killed_by_old=res["old"]["outcome"] in KILL, old_test=res["old"]["test"])
+    else:
+        out.update(killed_by_hand=res["hand"]["outcome"] in KILL, hand_test=res["hand"]["test"], killed_by_cross=res["cross"]["outcome"] in KILL,
+                   cross_test=res["cross"]["test"], killed=any(r["outcome"] in KILL for r in res.values()))
+    return out
 
 
 def main():
@@ -191,12 +240,11 @@ def main():
     a = ap.parse_args()
     global OLD_ONLY
     OLD_ONLY = a.old
-    out = Path(a.out)
+    out = Path(a.out).resolve()                              # 一律用绝对路径：测试是在别的临时目录里跑的
     out.mkdir(parents=True, exist_ok=True)
     sys.path.insert(0, str(ROOT))
-    # 先用未改动的程序求一份已知合规的方案，并确认未改动时两组测试全部通过（否则"测试报错"说明不了问题）
     plan_file = out / "plan27.json"
-    if not plan_file.exists():
+    if not plan_file.exists():                               # 用未改动的程序求一份已知合规的方案
         from gdbench import ac_oracle as O
         from gdbench.ac_instance import write_ac_instance
         from gdbench.acnlp import FastAC
@@ -205,38 +253,52 @@ def main():
         write_ac_instance(d, 27)
         m = ACModel.from_dir(d)
         plan_file.write_text(json.dumps(O.solve_with_restarts(m, FastAC(m), "nlp", O.start_point(m, "flat"))["plan"]), encoding="utf-8")
-    for name, tests in (("手算组", HAND), ("对照组", CROSS)):
-        rc, _, tail = run_tests(ROOT, tests, plan_file)
-        print(f"未改动的程序，{name}：{'全部通过' if rc == 0 else '有失败'}", flush=True)
-        if rc != 0:
-            raise SystemExit(tail)
+    # 空白对照：未改动的程序复制到临时目录，走与变异完全相同的流程，各组测试必须全部通过
+    groups = dict(旧测试=OLD) if a.old else dict(手算组=HAND, 对照组=CROSS)
+    global SNAPSHOT
+    SNAPSHOT = make_copy("snapshot")
+    digest = hashlib.sha256(b"".join(f.read_bytes() for d in ("gdbench", "bench_tests") for f in sorted((SNAPSHOT / d).rglob("*.py")))).hexdigest()[:16]
+    print(f"程序和测试的快照摘要 {digest}", flush=True)
+    blank = make_copy("blank")
+    for name, tests in groups.items():
+        r = run_tests(blank, tests, plan_file)
+        print(f"空白对照（未改动的程序，在临时目录里），{name}：{'全部通过' if r['outcome'] == 'passed' else '没有通过'}", flush=True)
+        if r["outcome"] != "passed":
+            print(r)
+            raise SystemExit(2)
+    shutil.rmtree(blank, ignore_errors=True)
     todo = [m for m in M if a.only in m[0] or a.only in m[2]] if a.only else M
     if a.ids:
         todo = [m for m in todo if m[0] in a.ids.split(",")]
-    if a.old:
-        rc, _, tail = run_tests(ROOT, OLD, plan_file)
-        if rc != 0:
-            raise SystemExit(tail)
-        res = []
-        with ThreadPoolExecutor(a.workers) as ex:
-            for r in ex.map(lambda m: one(m, plan_file), todo):
-                res.append(r)
-                print(f"{r['id']} {r['change']}：旧测试{'能发现 ✔ ' + str(r['old_test']) if r['killed_by_old'] else '发现不了'}{' 异常退出' if r['abnormal'] else ''}", flush=True)
-        (out / "mutation_old.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
-        print(f"\n共 {len(res)} 种改法，旧测试能发现 {sum(r['killed_by_old'] for r in res)}，发现不了 {sum(not r['killed_by_old'] for r in res)}。")
-        return
     res = []
     with ThreadPoolExecutor(a.workers) as ex:
         for r in ex.map(lambda m: one(m, plan_file), todo):
             res.append(r)
-            print(f"{r['id']} {r['change']}：{'被发现' if r['killed'] else '漏网'}"
-                  f"（手算组 {'✔ ' + str(r['hand_test']) if r['killed_by_hand'] else '—'}；对照组 {'✔ ' + str(r['cross_test']) if r['killed_by_cross'] else '—'}）{' 异常退出' if r['abnormal'] else ''}", flush=True)
-    (out / "mutation_report.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
-    n, k = len(res), sum(r["killed"] for r in res)
-    print(f"\n共 {n} 种改法，被发现 {k}，漏网 {n - k}；其中被手算组发现 {sum(r['killed_by_hand'] for r in res)}，被对照组发现 {sum(r['killed_by_cross'] for r in res)}。")
+            ev = r["evidence"]
+            show = lambda k: f"{ev[k]['outcome']} {ev[k]['test'] or ''}".strip()
+            if a.old:
+                print(f"{r['id']} {r['change']}：旧测试{'能发现' if r['killed_by_old'] else '发现不了'}（{show('old')}）{' 【异常】' if r['abnormal'] else ''}", flush=True)
+            else:
+                print(f"{r['id']} {r['change']}：{'被发现' if r['killed'] else '漏网'}（手算组 {show('hand')}；对照组 {show('cross')}）{' 【异常】' if r['abnormal'] else ''}", flush=True)
+    (out / ("mutation_old.json" if a.old else "mutation_report.json")).write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
+    n, bad = len(res), [r["id"] for r in res if r["abnormal"]]
+    kinds = {}
+    for r in res:
+        for e in r["evidence"].values():
+            kinds[e["outcome"]] = kinds.get(e["outcome"], 0) + 1
+    print(f"\n各次测试的结局计数：{kinds}")
+    if a.old:
+        k = sum(r["killed_by_old"] for r in res)
+        print(f"共 {n} 种改法，旧测试能发现 {k}，发现不了 {n - k}；异常 {len(bad)}：{bad}")
+        print("  发现不了的：", [r["id"] for r in res if not r["killed_by_old"]])
+        raise SystemExit(1 if bad else 0)
+    k = sum(r["killed"] for r in res)
+    print(f"共 {n} 种改法，被发现 {k}，漏网 {n - k}；其中被手算组发现 {sum(r['killed_by_hand'] for r in res)}，被对照组发现 {sum(r['killed_by_cross'] for r in res)}；"
+          f"只被手算组发现 {sum(r['killed_by_hand'] and not r['killed_by_cross'] for r in res)}，只被对照组发现 {sum(r['killed_by_cross'] and not r['killed_by_hand'] for r in res)}；异常 {len(bad)}：{bad}")
     for r in res:
         if not r["killed"]:
             print("  漏网：", r["id"], r["file"], r["change"])
+    raise SystemExit(1 if (k < n or bad) else 0)
 
 
 if __name__ == "__main__":

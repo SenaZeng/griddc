@@ -108,15 +108,23 @@ def two_bus_capacity(task, r_pu, x_pu, normal, emerg, slack, E=None, margin=0.0)
     for state, (R, X), vlim, slim in (("base", (r_pu / 2, x_pu / 2), task["v_base"][0], normal),
                                       ("outage", (r_pu, x_pu), task["v_cont"][0], emerg)):
         share = 2.0 if state == "base" else 1.0
-        cand[f"voltage@{state}"] = p_at_voltage(E, R, X, tan, vlim + 0.01 * margin)
-        nose = p_at_voltage(E, R, X, tan, E / math.sqrt(2) * 1.02)          # 远低于任何电压下限，只用作搜索上界
-
         def sol(P, R=R, X=X):
             return series_solution(E, R, X, P, P * tan)
 
-        cand[f"branch@{state}"] = bisect(lambda P: sol(P)["s_send"] / share * SBASE - (slim - margin), 0.0, nose)
-        cand[f"slack_p@{state}"] = bisect(lambda P: sol(P)["p_send"] * SBASE - (slack[1] - margin), 0.0, nose)
-        cand[f"slack_q@{state}"] = bisect(lambda P: sol(P)["q_send"] * SBASE - (slack[3] - margin), 0.0, nose)
+        nose = bisect(lambda P: 1.0 if sol(P) is None else -1.0, 0.0, 100.0)   # 最大可送功率：再大就没有潮流解
+        nose *= 1 - 1e-12
+        v_nose = sol(nose)["v"]
+        # 电压下限低于最大可送功率点的电压时，电压约束永远不会先起作用，此时的上限就是最大可送功率本身
+        cand[f"voltage@{state}"] = p_at_voltage(E, R, X, tan, vlim + 0.01 * margin) if vlim + 0.01 * margin > v_nose else nose
+        if vlim + 0.01 * margin <= v_nose:
+            cand[f"loadability@{state}"] = nose
+
+        def cap(f, lim):                                   # f(P) 随 P 单调增；到最大可送功率都达不到限额，就记为不起作用
+            return bisect(lambda P: f(P) - lim, 0.0, nose) if f(nose) > lim else math.inf
+
+        cand[f"branch@{state}"] = cap(lambda P: sol(P)["s_send"] / share * SBASE, slim - margin)
+        cand[f"slack_p@{state}"] = cap(lambda P: sol(P)["p_send"] * SBASE, slack[1] - margin)
+        cand[f"slack_q@{state}"] = cap(lambda P: sol(P)["q_send"] * SBASE, slack[3] - margin)
     name = min(cand, key=cand.get)
     return cand[name] * SBASE, name, {k: v * SBASE for k, v in cand.items()}
 

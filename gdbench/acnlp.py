@@ -21,6 +21,12 @@ warnings.filterwarnings("ignore")
 BR_STATUS = 10
 
 
+FEAS_TOL = 1e-7        # 自测的归一化余量不低于 −1e-7 视为可行（与第一阶段的判据相同）
+BOX0 = 0.5             # 有界步长的初始方框半宽（归一化变量：数据中心和机组有功 50 MW，电压设定值 0.05 标幺）
+BOX_MIN = 1e-5         # 方框缩到这么小还不行就停止（0.001 MW）
+MAX_SEG = 80           # 最多推进的段数
+
+
 class FastAC:
     def __init__(self, model: ACModel):
         self.m = model
@@ -263,7 +269,40 @@ class FastAC:
         bnd = list(zip(lb, ub))
         r2 = minimize(lambda v: -v[0], z, jac=lambda v: np.r_[-1.0, np.zeros(self.nx - 1)], bounds=bnd, method="SLSQP",
                       constraints=[dict(type="ineq", fun=lambda v: gj(v)[0], jac=lambda v: gj(v)[1])], options=dict(maxiter=maxiter, ftol=1e-11))
+        z_start = z.copy()
         z = np.clip(r2.x, lb, ub)
         gmin = float(gj(z)[0].min())
         log(f"  第二阶段：数据中心 {z[0] * sc_x[0]:.4f} MW，自测最小余量 {gmin:.2e}，迭代 {r2.nit}，{r2.message}")
+        if gmin >= -FEAS_TOL:
+            return z * sc_x, gmin
+        # 第二阶段落在了不可行点（典型情形：最优点靠近最大可送功率，一步迈进潮流无解的区域，那里约束没有导数可用）。
+        # 退回第一阶段得到的可行点，改用有界步长逐段推进，见 _bounded_phase2。物理模型、约束和缓冲都不变。
+        g_start = float(gj(z_start)[0].min())
+        if g_start < -FEAS_TOL:
+            return z * sc_x, gmin                         # 连可行的出发点都没有，如实返回，由调用方的完整潮流复核判定
+        z, gmin = self._bounded_phase2(z_start, g_start, gj, lb, ub, maxiter, log)
         return z * sc_x, gmin
+
+    def _bounded_phase2(self, z, gz, gj, lb, ub, maxiter, log):
+        """有界步长的第二阶段。每一段只允许各变量在当前可行点附近的一个方框内变动，在方框内求解同一个问题：
+        结果可行且功率更高就接受，并以它为新的出发点；结果不可行就把方框减半，从上一个可行点重来。
+        始终保留见过的功率最高的可行点，失败的迭代不会覆盖它。方框不再起作用（解落在方框内部）或方框缩到很小时停止。"""
+        box, n_ok, n_back = BOX0, 0, 0
+        for _ in range(MAX_SEG):
+            lo, hi = np.maximum(lb, z - box), np.minimum(ub, z + box)
+            r = minimize(lambda v: -v[0], z, jac=lambda v: np.r_[-1.0, np.zeros(self.nx - 1)], bounds=list(zip(lo, hi)), method="SLSQP",
+                         constraints=[dict(type="ineq", fun=lambda v: gj(v)[0], jac=lambda v: gj(v)[1])], options=dict(maxiter=maxiter, ftol=1e-11))
+            zn = np.clip(r.x, lo, hi)
+            gn = float(gj(zn)[0].min())
+            if gn < -FEAS_TOL or zn[0] < z[0] - 1e-12:    # 不可行，或者没有更好：退回，方框减半
+                box, n_back = box / 2, n_back + 1
+                if box < BOX_MIN:
+                    break
+                continue
+            gain = zn[0] - z[0]
+            at_box = bool(np.any((np.abs(zn - lo) < 1e-9) & (lo > lb + 1e-12)) or np.any((np.abs(zn - hi) < 1e-9) & (hi < ub - 1e-12)))
+            z, gz, n_ok = zn, gn, n_ok + 1
+            if not at_box or gain < 1e-9:                 # 解在方框内部：方框已不起作用，这就是原问题的一个局部解
+                break
+        log(f"  第二阶段（有界步长）：数据中心 {z[0] * 100.0:.4f} MW，自测最小余量 {gz:.2e}，接受 {n_ok} 段，退回 {n_back} 次")
+        return z, gz

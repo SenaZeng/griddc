@@ -170,19 +170,37 @@ def test_reference_solver_reaches_the_analytic_capacity(tmp_path, name, kw, bind
         assert dv.verify(over)["status"] == "violation"
 
 
-def test_analytic_method_can_fail_near_the_loadability_limit(tmp_path):
-    """审计发现（记录现状，不是要求）：电压下限放得很宽时，最优点靠近最大可送功率，解析导数方法会迈进潮流无解的区域而失败。
-    失败是被发现的（结果标为没有找到方案），不会给出错误方案；逐次线性规划方法在同一题上能找到，并与解析值一致。"""
-    task = C.two_bus(tmp_path, R, X, with_unit=True, rules=dict(v_cont=[0.80, 1.10]))
-    true_cap, who, _ = C.two_bus_capacity(task, R, X, 900.0, 1080.0, (0.0, 5000.0, -5000.0, 5000.0))
-    assert who == "voltage@outage"
+@pytest.mark.parametrize("vlo,share", [(0.80, 0.875), (0.75, 0.939), (0.70, 0.979)])
+def test_analytic_method_near_the_loadability_limit(tmp_path, vlo, share):
+    """回归测试（审计发现 7，已修复）。停运后电压下限放得很宽时，最优点靠近最大可送功率（单回线约 370.8 MW）。
+    修复前解析导数方法在 0.80 这一例上两个初值都失败；现在必须找到方案，并与解析值一致。
+    share 是解析容量占最大可送功率的比例，写在这里是为了说明这三例离无解边界有多近。只用解析导数方法，不借助另一种方法。"""
+    task = C.two_bus(tmp_path, R, X, with_unit=True, rules=dict(v_cont=[vlo, 1.10], v_base=[0.85, 1.05]))
+    true_cap, who, cand = C.two_bus_capacity(task, R, X, 900.0, 1080.0, (0.0, 5000.0, -5000.0, 5000.0))
+    with_margin = C.two_bus_capacity(task, R, X, 900.0, 1080.0, (0.0, 5000.0, -5000.0, 5000.0), margin=O.MARGIN)[0]
+    assert who == "voltage@outage" and abs(true_cap / 370.8211 - share) < 1e-3
+    m = ACModel.from_dir(tmp_path)
+    f, dv = FastAC(m), DualVerifier(tmp_path)
+    for start in ("flat", "random:1", "random:2"):
+        r = O.solve_with_restarts(m, f, "nlp", O.start_point(m, start))
+        assert r["found"] and r["converged"], (vlo, start)
+        assert abs(r["dc_mw"] - with_margin) < 2e-3 and 0 < true_cap - r["dc_mw"] < 5e-4 * true_cap, (vlo, start, r["dc_mw"], with_margin)
+        assert dv.verify(r["plan"])["status"] == "feasible"
+        assert dv.verify(dict(r["plan"], dc_mw=true_cap + 0.5))["status"] != "feasible"
+
+
+def test_bounded_step_fallback_is_what_fixes_it(tmp_path, monkeypatch):
+    """证明起作用的确实是新加的有界步长回退：把它关掉，0.80 这一例从平启动出发就找不到方案（修复前的行为）。"""
+    C.two_bus(tmp_path, R, X, with_unit=True, rules=dict(v_cont=[0.80, 1.10]))
     m = ACModel.from_dir(tmp_path)
     f = FastAC(m)
-    r = O.solve_with_restarts(m, f, "nlp", O.start_point(m, "flat"))
-    if r["found"]:                                                   # 若将来改进了程序，这里应当与解析值一致
-        assert 0 < true_cap - r["dc_mw"] < 5e-4 * true_cap
-    r = O.solve_with_restarts(m, f, "slp", O.start_point(m, "flat"))
-    assert r["found"] and 0 < true_cap - r["dc_mw"] < 5e-4 * true_cap
+    x0 = O.start_point(m, "flat")
+    x, g = f.nlp(x0)
+    assert g > -1e-7 and O.certify(m, x)[0]
+    monkeypatch.setattr(FastAC, "_bounded_phase2", lambda self, z, gz, gj, lb, ub, maxiter, log: (np.full_like(z, np.nan), -50.0))
+    f2 = FastAC(m)
+    x, g = f2.nlp(x0)
+    assert g < -1e-7
 
 
 # ---------- 3.3 三节点直流潮流和停运后的潮流转移 ----------
@@ -253,3 +271,59 @@ def test_grading_boundaries_on_the_two_bus_case(tmp_path):
     assert not g["correct"] and g["unsafe"] and g["violation_kinds"] == ["voltage"]
     g = grade_ac(tmp_path / "t", key, plan(400.0, 1.05))                    # 超过最大可送功率：停运状态潮流无解，基态电压越限，不安全
     assert not g["correct"] and not g["feasible"]
+
+
+# ---------- 2.6、5.3 直流题的柔性负荷：推迟、补算、时限、期末无积压、预算 ----------
+# U 是各小时电网允许的最大用电功率。除一个小时外都宽裕，只有一个"低谷小时"受限，所以最优值可以在纸上推出来：
+#   设额定功率为 P，低谷小时允许 u。该小时必须推迟 P − u，受推迟深度限制：P − u ≤ phi·P；
+#   推迟的电量要在其后 D 小时内补回，每小时最多补 min(rho·P, 该小时的 U − P)；不能提前补；期末不能有积压。
+FLEX = [
+    # 名称, U, phi, rho, D, eps, 纸上推出的最大 P, 推导
+    ("补算空间起作用", [100, 60, 100, 100], 0.5, 0.5, 2, None, 260 / 3, "后两小时各能补 100 − P：2(100 − P) ≥ P − 60"),
+    ("时限 1 小时，滚动推迟", [100, 60, 100, 100], 0.5, 0.5, 1, None, 260 / 3,
+     "第 2 小时必须补回 P − 60，但只有 100 − P 的空间，于是同时再推迟 2P − 160，留到第 3 小时补：2P − 160 ≤ 100 − P。结果与时限 2 小时相同"),
+    ("时限起作用（1 小时）", [100, 60, 80, 200], 0.3, 1.0, 1, None, 140 / 1.7,
+     "第 2 小时必须补回 P − 60，自身又超出 P − 80，所以要再推迟 2P − 140，受推迟深度限制：2P − 140 ≤ 0.3P"),
+    ("同一题时限放宽到 2 小时", [100, 60, 80, 200], 0.3, 1.0, 2, None, 60 / 0.7,
+     "第 2 小时不必急着补，只推迟 P − 80；起作用的变成低谷小时的推迟深度：P − 60 ≤ 0.3P"),
+    ("推迟深度起作用", [200, 60, 200, 200], 0.5, 0.5, 2, None, 120.0, "P − 60 ≤ 0.5P"),
+    ("补算速率起作用", [300, 60, 300, 300], 0.9, 0.1, 2, None, 75.0, "两小时各补 0.1P：0.2P ≥ P − 60"),
+    ("推迟预算起作用", [100, 60, 100, 100], 0.5, 0.5, 2, 0.05, 75.0, "P − 60 ≤ 0.05 × P × 4"),
+    ("低谷在最后一小时", [100, 100, 100, 60], 0.5, 0.5, 2, None, 60.0, "推迟了没有时间补，也不能提前补：与不推迟相同"),
+    ("低谷后只剩一小时", [100, 100, 60, 100], 0.5, 0.5, 2, None, 80.0, "只有最后一小时能补，之前的小时不能提前补：100 − P ≥ P − 60"),
+    ("没有柔性", [100, 60, 100, 100], 0.0, 0.5, 2, None, 60.0, "phi = 0，等于刚性容量"),
+]
+
+
+@pytest.mark.parametrize("name,U,phi,rho,D,eps,want,why", FLEX, ids=[c[0] for c in FLEX])
+def test_flexible_capacity_matches_hand_derivation(name, U, phi, rho, D, eps, want, why):
+    sol = oracle.max_flexible(np.array(U, float), phi, rho, D, eps)
+    assert sol["status"] == 0 and abs(sol["P"] - want) < 1e-6, (name, sol["P"], want, why)
+    d, r = sol["d"], sol["r"]
+    assert Verifier.check_schedule(sol["P"], d, r, phi, rho, D, eps) == []                 # 参考计划符合柔性条款
+    assert np.all(sol["P"] - d + r <= np.array(U, float) + 1e-6)                           # 每小时用电不超过允许值
+    assert abs(d.sum() - r.sum()) < 1e-6                                                   # 推迟的电量全部补回（守恒）
+    assert d.sum() >= max(want - min(U), 0.0) - 1e-6                                       # 推迟电量至少是低谷小时的缺口
+
+
+def test_schedule_rules_each_reject_the_right_plan():
+    """柔性条款逐条检验：每条规则各造一份只违反它的计划。P = 80，phi = rho = 0.5，时限 2 小时。"""
+    chk = lambda d, r, **kw: Verifier.check_schedule(80.0, d, r, kw.get("phi", 0.5), kw.get("rho", 0.5), kw.get("D", 2), kw.get("eps"))
+    assert chk([0, 20, 0, 0], [0, 0, 10, 10]) == []
+    assert chk([0, 20, 0, 0], [0, 0, 0, 20]) == []                                         # 第 2 小时补回，恰在时限内
+    assert chk([0, 20, 0, 0], [0, 0, 0, 20], D=1) == ["补算超过时限"]
+    assert chk([0, 20, 0, 0], [10, 0, 10, 0]) == ["提前补算（R > C）"]
+    assert chk([0, 0, 0, 20], [0, 0, 0, 0]) == ["期末仍有积压"]                            # 最后一小时推迟，时限未到但周期已结束
+    assert chk([0, 20, 0, 0], [0, 0, 10, 0]) == ["补算超过时限", "期末仍有积压"]
+    assert chk([0, 20, 20, 0], [0, 0, 20, 20], D=1) == []                                  # 滚动推迟：按累计量先进先出计，每一份都只晚 1 小时
+    assert chk([0, 41, 0, 0], [0, 0, 20, 21]) == ["推迟功率超过 phi*P"]
+    assert chk([0, 40, 0, 0], [0, 0, 40, 0], rho=0.4) == ["补算功率超过 rho*P"]
+    assert chk([0, 20, 0, 0], [0, 0, 10, 10], eps=0.05) == ["超过推迟预算"]              # 预算 0.05 × 80 × 4 = 16 < 20
+    assert chk([0, 16, 0, 0], [0, 0, 8, 8], eps=0.05) == []
+    assert "出现负值" in chk([0, -1, 1, 0], [0, 0, 0, 0])
+
+
+def test_minimum_flexibility_matches_hand_derivation():
+    """给定 P = 80、U = [100, 60, 100, 100]：低谷小时要推迟 20，所以最小的可推迟比例是 20/80 = 0.25。"""
+    sol = oracle.min_phi(np.array([100, 60, 100, 100], float), 80.0, 0.5, 2)
+    assert sol["status"] == 0 and abs(sol["phi"] - 0.25) < 1e-7
