@@ -9,7 +9,9 @@
 - 潮流不做无功到限切换（enforce_q_lims=False）；无功超限即不合规。
 - 潮流不收敛时按固定的四种"算法 + 初值"依次尝试；都不收敛记为"无法验证"，不通过，但与确认的越限分开统计。
 """
+import contextlib
 import copy
+import io
 import json
 import math
 import warnings
@@ -101,8 +103,9 @@ class ACVerifier:
             n[tab].at[int(i), "in_service"] = False
         for kw in ATTEMPTS:
             try:
-                pp.runpp(n, enforce_q_lims=False, distributed_slack=False, voltage_depend_loads=False,
-                         calculate_voltage_angles=True, run_control=False, max_iteration=50, **kw)
+                with contextlib.redirect_stdout(io.StringIO()):          # 某些潮流算法会往屏幕上打印迭代信息，这里不要
+                    pp.runpp(n, enforce_q_lims=False, distributed_slack=False, voltage_depend_loads=False,
+                             calculate_voltage_angles=True, run_control=False, max_iteration=50, **kw)
                 break
             except Exception:
                 n = n  # 换下一种组合再试

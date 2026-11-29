@@ -9,7 +9,9 @@
 
 参考解不保证全局最优，只是"目前已知的最好可行解"。
 """
+import contextlib
 import copy
+import io
 import warnings
 
 import networkx as nx
@@ -130,7 +132,8 @@ class ACModel:
             for kw in (dict(init="dc"), dict(init="flat"), dict(init="dc", algorithm="iwamoto_nr")):
                 try:
                     self.runs += 1
-                    pp.runpp(n, enforce_q_lims=self.rules["q_switch"], max_iteration=40, **kw)
+                    with contextlib.redirect_stdout(io.StringIO()):          # 某些潮流算法会往屏幕上打印迭代信息，这里不要
+                        pp.runpp(n, enforce_q_lims=self.rules["q_switch"], max_iteration=40, **kw)
                     ok = True
                     break
                 except Exception:

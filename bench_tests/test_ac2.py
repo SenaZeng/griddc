@@ -249,3 +249,46 @@ def test_compare_reports_largest_difference():
     qb = dict(vm={"bus_0": 1.0 + 3e-6}, unit_q={"gen_0": 10.0}, slack_q=1.2, slack_p=2.0, branch={"line_0": (5.0, 6.5)})
     d = compare(qa, qb)
     assert d["v"] == pytest.approx(3e-6) and d["q"] == pytest.approx(0.2) and d["s"] == pytest.approx(0.5) and d["p"] == 0
+
+
+# ---------- 安全距离（试算指标，不参与判分） ----------
+def test_radius_is_zero_on_boundary_and_negative_outside(f27, plan27, m27):
+    from gdbench import ac_distance as D
+    r = D.radius(f27, m27.pack(plan27), 274.85)
+    assert -1e-6 <= r["radius"] < 1e-3 and not r["not_converged"]      # 求最大容量得到的方案贴着边界
+    bad = copy.deepcopy(plan27)
+    bad["dc_mw"] += 60
+    assert D.radius(f27, m27.pack(bad), 274.85)["radius"] < 0
+
+
+def test_restore_returns_a_compliant_plan_and_zero_for_compliant_input(f27, plan27, m27, dual):
+    from gdbench import ac_distance as D
+    xref = m27.pack(plan27)
+    bad = copy.deepcopy(plan27)
+    bad["dc_mw"] += 60
+    a = D.restore(f27, m27.pack(bad), xref, 274.85)
+    assert a["found"] and a["distance"] > 0 and a["d_dc_mw"] < 0
+    assert dual.verify(m27.unpack(a["x"]))["status"] == "feasible"     # 修正后的方案由两套校验器确认
+    assert not D.restore(f27, m27.pack(bad), xref, 274.85, fix_dc=True)["found"]    # 功率超过可接入容量时，只调机组救不回来
+    inside = copy.deepcopy(plan27)
+    inside["dc_mw"] -= 30
+    xin, g = f27.nlp(m27.pack(inside), margin=0.0, fix_dc=inside["dc_mw"])
+    assert D.restore(f27, xin, xref, 274.85)["distance"] < 1e-6        # 本来就合规的方案不需要调整
+
+
+# ---------- 凸松弛的上界 ----------
+def test_relaxation_formulas_hold_at_a_compliant_plan(f27, plan27, m27):
+    from gdbench import ac_relax as R
+    assert R.check_at_solution(f27, m27.pack(plan27)) < 1e-6          # 公式写对的话，合规方案代入应当没有违反
+
+
+def test_relaxation_gives_a_valid_and_tight_bound_for_the_base_state(d27):
+    pytest.importorskip("cvxpy")
+    from gdbench import ac_relax as R
+    m = ACModel.from_dir(d27)
+    r = R.upper_bound(m, states=[None], solver="SCS", opts=dict(eps=1e-5, max_iters=50000))
+    m.outages = [None]
+    x, g = FastAC(m).nlp(O.start_point(m, "flat"), margin=0.0)
+    assert g >= -1e-7 and r["bound"] is not None
+    assert r["bound"] >= x[0] - 0.5                                    # 上界不低于找到的可行解
+    assert r["bound"] <= x[0] * 1.01                                   # 单个情形下松弛很紧
