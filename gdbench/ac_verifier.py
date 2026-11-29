@@ -128,6 +128,18 @@ class ACVerifier:
                 vals.append(n["res_" + tab].loc[int(i), cols].values.astype(float))
         if not all(np.isfinite(np.asarray(x, float)).all() for x in vals):
             return None
+        if getattr(self, "_keep", None) is not None:      # 供两套校验器逐项比对用
+            br = {}
+            for b in self.limits.index:
+                if b != outage:
+                    tab, i = b.rsplit("_", 1)
+                    res = n["res_" + tab].loc[int(i)]
+                    ends = (("p_from_mw", "q_from_mvar"), ("p_to_mw", "q_to_mvar")) if tab == "line" else (("p_hv_mw", "q_hv_mvar"), ("p_lv_mw", "q_lv_mvar"))
+                    br[b] = tuple(float(math.hypot(res[a], res[c])) for a, c in ends)
+            e0 = n.res_ext_grid.iloc[0]
+            self._keep[outage or "base"] = dict(vm={f"bus_{b}": float(v) for b, v in n.res_bus.vm_pu.items()},
+                                               unit_q={u: float(n.res_gen.q_mvar.at[int(u.split("_")[1])]) for u in self.pv},
+                                               slack_q=float(e0.q_mvar), slack_p=float(e0.p_mw), branch=br)
         out, tol = [], self.tol
         relax_v, relax_q = mode in ("relaxed_vq", "relaxed_v"), mode in ("relaxed_vq", "relaxed_q")
         vlo, vhi = (0.80, 1.20) if relax_v else (self.task["v_base"] if outage is None else self.task["v_cont"])
@@ -156,7 +168,7 @@ class ACVerifier:
         return out
 
     # ---------- 整份方案 ----------
-    def verify(self, plan, mode: str = "full") -> dict:
+    def verify(self, plan, mode: str = "full", keep: bool = False, full_list: bool = False) -> dict:
         """mode="full" 是正式判分用的完整规则。其余三种只用于开发阶段的对照计算：
         relaxed_vq 放开母线电压和机组无功的运行限额；relaxed_v、relaxed_q 只放开其中一类。
         无论哪种模式，支路视在功率、平衡机有功、各机组有功、电压设定值范围、潮流收敛和结果完整性都照查。"""
@@ -166,6 +178,7 @@ class ACVerifier:
         if errs:
             return dict(status="bad_input", feasible=False, errors=errs)
         viol, unverified = [], []
+        self._keep = {} if keep else None
         for o in self.outages:
             r = self._state(plan, o, mode)
             if r is None:
@@ -174,5 +187,8 @@ class ACVerifier:
                 viol += [dict(state=o or "base", kind=k, where=w, value=round(v, 5), low=lo, high=hi) for k, w, v, lo, hi in r]
         status = "violation" if viol else ("unverified" if unverified else "feasible")
         kinds = sorted({v["kind"] for v in viol})
-        return dict(status=status, mode=mode, feasible=status == "feasible", states=len(self.outages), violations=viol[:30],
-                    n_violations=len(viol), violation_kinds=kinds, unverified=unverified, dc_mw=float(plan["dc_mw"]))
+        out = dict(status=status, mode=mode, feasible=status == "feasible", states=len(self.outages), violations=viol if full_list else viol[:30],
+                   n_violations=len(viol), violation_kinds=kinds, unverified=unverified, dc_mw=float(plan["dc_mw"]))
+        if keep:
+            out["quantities"], self._keep = self._keep, None
+        return out

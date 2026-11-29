@@ -26,6 +26,13 @@ DEFAULT = dict(pf=0.95, emerg_factor=1.2, v_base=(0.95, 1.05), v_cont=(0.90, 1.1
 # relax_v / relax_q：只放开母线电压运行限额 / 只放开机组无功限额（用于分辨是哪一类约束在起作用）；relax_vq 等于两者都放开。
 
 
+_POOL_MODEL = None
+
+
+def _lin_state(a):
+    return _POOL_MODEL._lin_one(*a)
+
+
 class ACModel:
     def __init__(self, net, bus: int, **rules):
         self.rules = dict(DEFAULT, **rules)
@@ -164,25 +171,36 @@ class ACModel:
         return np.r_[np.full(len(n.bus), 0.01), np.ones(len(self.names)), np.ones(self.ng), 1.0, 1.0]
 
     # ---------- 逐次线性规划 ----------
-    def linearize(self, x, states, hP=1.0, hV=0.002):
-        """对每个情形求监视量及其对决策量的有限差分灵敏度。"""
-        Y, J = [], []
-        for o in states:
-            y0 = self.evaluate(x, o)
-            if y0 is None:
+    def _lin_one(self, x, o, hP=1.0, hV=0.002):
+        y0 = self.evaluate(x, o)
+        if y0 is None:
+            return None
+        Jo = np.zeros((len(y0), self.nx))
+        for k in range(self.nx):
+            h = hV if k > self.ng else hP
+            xp = x.copy()
+            xp[k] += h
+            yk = self.evaluate(xp, o)
+            if yk is None:
                 return None
-            Jo = np.zeros((len(y0), self.nx))
-            for k in range(self.nx):
-                h = hV if k > self.ng else hP
-                xp = x.copy()
-                xp[k] += h
-                yk = self.evaluate(xp, o)
-                if yk is None:
-                    return None
-                Jo[:, k] = (yk - y0) / h
-            Y.append(y0)
-            J.append(Jo)
-        return Y, J
+            Jo[:, k] = (yk - y0) / h
+        return y0, Jo
+
+    def linearize(self, x, states, hP=1.0, hV=0.002):
+        """对每个情形求监视量及其对决策量的有限差分灵敏度。self.workers > 1 时各情形分给多个进程算。"""
+        workers = getattr(self, "workers", 1)
+        if workers > 1 and len(states) > 1:
+            global _POOL_MODEL
+            if getattr(self, "_pool", None) is None:
+                import multiprocessing as mp
+                _POOL_MODEL = self
+                self._pool = mp.get_context("fork").Pool(workers)
+            res = self._pool.map(_lin_state, [(x, o, hP, hV) for o in states])
+        else:
+            res = [self._lin_one(x, o, hP, hV) for o in states]
+        if any(r is None for r in res):
+            return None
+        return [r[0] for r in res], [r[1] for r in res]
 
     def slp(self, x=None, iters=40, radius=(60.0, 0.02), log=print, states=None, margin=0.10, accept=-0.02, fix_dc=None):
         """margin：线性规划里把每条限额收紧的量（归一化单位：电压 0.01 标幺、功率 1 MVA）。
