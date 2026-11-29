@@ -155,3 +155,13 @@
 - Molzahn, Hiskens. A survey of relaxations and approximations of the power flow equations. Foundations and Trends in Electric Energy Systems, 2019.
 - Nguyen, Dvijotham, Turitsyn. Constructing convex inner approximations of steady-state security regions. IEEE Trans. Power Systems, 2019.
 - Ali, Gryazina, Dymarsky, Vorobev. Voltage feasibility boundaries for power system security assessment. 2021.
+
+## 补记（2026-11-29）：定义的修订
+
+基础审计第二关把本文第 2 节的定义与题面、两套校验器逐条对照（文档 18），有三处需要修订，以文档 18 第 1 节为准：
+
+1. 决策量自身的范围（数据中心功率不为负、机组有功和电压设定值在各自范围内）是定义的一部分，本文漏写了。
+2. "交流潮流有解"应为"按题面规定的求解方式得到一个解，且该解满足限额"。
+3. "一份方案合规，当且仅当 x 属于 F"不准确。校验器判定的是带校验容差的集合 F_τ，参考解程序在收紧的集合 F_m 里搜索，F_m ⊂ F ⊂ F_τ。本文的半定松弛上界是对名义域 F 的。
+
+本文的数值结果不受影响。
