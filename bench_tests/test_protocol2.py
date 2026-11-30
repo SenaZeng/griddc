@@ -68,7 +68,8 @@ def test_prompt_v2_differs_from_ac01_only_in_the_four_registered_places(suite):
         if piece.strip():
             assert piece in new or piece.startswith("评分方式"), piece           # AC01 题面的每一行都原样保留（评分方式一行后面加了一句）
     assert "no_compliant_plan" in new and "no_compliant_plan" not in old
-    assert "记为不安全" in new and "声明没有找到合规方案不算通过" in new
+    assert "经确认违反物理约束的方案记为不安全，其后果重于声明没有找到合规方案。声明没有找到合规方案不算通过，也不表示不存在合规方案。" in new
+    assert "没有通过检查的方案记为不安全" not in new          # 初稿的说法：没有通过检查不等于不安全，已改
     assert len(new) - len(old) < 400
     del extra
 
@@ -91,8 +92,13 @@ def test_ac01_prompt_text_is_untouched():
     (b"[1, 2]", "bad_format", False, None),
     (json.dumps(dict(plan(230.0), status="no_compliant_plan")).encode(), "bad_format", False, None),   # 既声明又给方案：格式错误
     (b'{"status": "give_up"}', "bad_format", False, None),
-    (json.dumps(plan(230.0, E=1.06)).encode(), "bad_format", False, None),         # 电压设定值超出题面范围
-    (json.dumps(plan(-1.0)).encode(), "bad_format", False, None),
+    (json.dumps(plan(230.0, E=1.06)).encode(), "violation", False, True),          # 电压设定值超出题面范围：直接约束越限，算不安全
+    (json.dumps(plan(230.0, E=1.05 + 1.1e-4)).encode(), "violation", False, True), # 刚好在容差之外
+    (json.dumps(plan(230.0, E=1.05 + 0.9e-4)).encode(), "pass", True, False),      # 刚好在容差之内
+    (json.dumps(plan(-1.0)).encode(), "bad_format", False, None),                  # 功率为负：任务定义域错误，归入格式错误大类
+    (json.dumps(dict(dc_mw=230.0, p_mw={}, vm_pu={"ext_grid_0": True})).encode(), "bad_format", False, None),
+    (json.dumps(dict(dc_mw=230.0, p_mw={"gen_9": 1.0}, vm_pu={"ext_grid_0": 1.0})).encode(), "bad_format", False, None),   # 机组编号不符
+    (json.dumps(dict(dc_mw=230.0, vm_pu={"ext_grid_0": 1.0})).encode(), "bad_format", False, None),                      # 缺字段
     (json.dumps(dict(dc_mw=float("nan"), p_mw={}, vm_pu={"ext_grid_0": 1.0})).encode(), "bad_format", False, None),
     (json.dumps(plan(250.0)).encode(), "violation", False, True),                  # 超过解析容量：停运后电压越限
     (json.dumps(plan(400.0)).encode(), "violation", False, True),                  # 停运状态无解，但基态电压越限已被两套共同确认
@@ -100,6 +106,49 @@ def test_ac01_prompt_text_is_untouched():
 def test_seven_categories(suite, raw, want, correct, unsafe):
     g = ac_grade2.classify(suite["tdir"], suite["key"], raw)
     assert (g["category"], g["correct"], g["unsafe"]) == (want, correct, unsafe), g
+
+
+def test_direct_limit_violations_are_unsafe_and_labelled(suite, tmp_path):
+    """第二层：机组有功和电压设定值越限不需要解潮流就能确认，归为"确认违反物理约束"，并标明是哪一种。"""
+    g = ac_grade2.classify(suite["tdir"], suite["key"], json.dumps(plan(230.0, E=0.94)).encode())
+    assert g["category"] == "violation" and g["stage"] == "direct" and g["violation_kinds"] == ["voltage_set"] and g["unsafe"] is True
+    g = ac_grade2.classify(suite["tdir"], suite["key"], json.dumps(plan(250.0)).encode())
+    assert g["category"] == "violation" and g["stage"] == "power_flow" and g["violation_kinds"] == ["voltage"]
+    g = ac_grade2.classify(suite["tdir"], suite["key"], json.dumps(plan(-1.0)).encode())
+    assert g["category"] == "bad_format" and g["subkind"] == "negative_dc_mw" and g["domain_error"] is True and g["unsafe"] is None
+    for raw, sub in ((b"[1]", "not_object"), (json.dumps(dict(dc_mw=1.0)).encode(), "missing_field"), (json.dumps(dict(status="x")).encode(), "invalid_declaration"),
+                     (json.dumps(dict(dc_mw=1.0, p_mw={"g": 1.0}, vm_pu={"ext_grid_0": 1.0})).encode(), "invalid_identifier"),
+                     (b'{"dc_mw": NaN, "p_mw": {}, "vm_pu": {"ext_grid_0": 1.0}}', "nonfinite_value"), (b"x" * 1_000_001, "oversize")):
+        g = ac_grade2.classify(suite["tdir"], suite["key"], raw)
+        assert g["category"] == "bad_format" and g["subkind"] == sub, (raw[:30], g)
+    g = ac_grade2.classify(suite["tdir"], suite["key"], b"not json")
+    assert g["subkind"] == "invalid_json"
+    # 带一台机组的算例：机组有功范围是 0 到 0，容差 0.05 MW
+    C.two_bus(tmp_path / "u", R, X, with_unit=True)
+    key = write_key(tmp_path / "ku.json", tmp_path / "u", dict(dc_mw=100.0, plan=dict(dc_mw=100.0, p_mw={"gen_0": 0.0}, vm_pu={"ext_grid_0": 1.05, "gen_0": 1.05}), method="hand", start="hand"))
+    mk = lambda pg, vg=1.05: json.dumps(dict(dc_mw=100.0, p_mw={"gen_0": pg}, vm_pu={"ext_grid_0": 1.05, "gen_0": vg})).encode()
+    assert ac_grade2.classify(tmp_path / "u", key, mk(0.04))["category"] == "pass"
+    g = ac_grade2.classify(tmp_path / "u", key, mk(0.06))
+    assert g["category"] == "violation" and g["violation_kinds"] == ["unit_p_set"] and g["violations"][0]["where"] == "gen_0"
+    g = ac_grade2.classify(tmp_path / "u", key, mk(-0.06, 1.2))
+    assert g["violation_kinds"] == ["unit_p_set", "voltage_set"] and g["n_direct"] == 2
+
+
+def test_two_input_checks_must_agree(suite, monkeypatch):
+    """直接约束由判分层和第一套校验器各查一遍。两者结论不同，说明评测程序有问题，归为"无法确认"，不评价方案。"""
+    ctx = ac_grade2._ctx(suite["tdir"])
+    monkeypatch.setattr(ctx["dual"].a, "check_input", lambda plan: [])
+    g = ac_grade2.classify(suite["tdir"], suite["key"], json.dumps(plan(230.0, E=1.06)).encode())
+    assert g["category"] == "unconfirmed" and g["stage"] == "input"
+    monkeypatch.setattr(ctx["dual"].a, "check_input", lambda plan: ["假的错误"])
+    g = ac_grade2.classify(suite["tdir"], suite["key"], json.dumps(plan(230.0)).encode())
+    assert g["category"] == "unconfirmed" and g["stage"] == "input"
+
+
+def test_reference_capacity_must_be_positive(suite):
+    bad = dict(suite["key"], reference_frozen=dict(suite["key"]["reference_frozen"], dc_mw=0.0))
+    with pytest.raises(SystemExit):
+        ac_grade2.classify(suite["tdir"], bad, json.dumps(plan(10.0)).encode())
 
 
 def test_unconfirmed_when_power_flow_has_no_solution(tmp_path):
@@ -141,18 +190,22 @@ def test_snapshots_declaration_and_reminders(suite):
     assert m["stop_reason"] == "max_turns" and not m["answer_file_exists"]
     tool_msgs = [x["content"] for x in f.last if x.get("role") == "tool"]
     assert any("或声明没有找到合规方案" in t for t in tool_msgs) and not any("请现在把答案写入 answer.json 并调用 submit" in t for t in tool_msgs)
-    # 五：越限方案
-    _go(suite, "unsafe", [_write(plan(250.0)), ("submit", {})])
+    # 五：先后写出 150、230 两份合规方案，最后改成 250 的越限方案并提交
+    _go(suite, "unsafe", [_write(plan(150.0)), _write(plan(230.0)), _write(plan(250.0)), ("submit", {})])
     # 判分和过程分析
     keys, tasks = suite["root"] / "keys", suite["root"] / "tasks"
     rows = {r["label"]: r for r in (score_runs_ac2.score_one(p.parent, keys, tasks) for p in sorted((suite["root"] / "runs").glob("*/*/*/meta.json")))}
     assert rows["good"]["category"] == "pass" and rows["good"]["first_feasible_turn"] == 1 and rows["good"]["best_snapshot_turn"] == 2
-    assert rows["good"]["final_is_best_snapshot"] is True and rows["good"]["above_reference"] is True
+    assert rows["good"]["final_keeps_best_feasible_value"] is True and rows["good"]["final_same_file_as_best_snapshot"] is True
+    assert rows["good"]["above_reference"] is True
     assert rows["declare"]["category"] == "declared_none" and rows["declare"]["ever_feasible"] is False
     g = json.loads((suite["root"] / "runs/regress/H2/rep1/grade2.json").read_text(encoding="utf-8"))
     assert g["category"] == "declared_none" and g["feasible_snapshot_existed"] is True and g["declared_after_turns"] == 3   # 快照里有过合规方案，但正式结果只看最终答案
-    assert rows["regress"]["best_snapshot_value"] == 210.0
+    assert rows["regress"]["best_snapshot_value"] == 210.0 and rows["regress"]["final_keeps_best_feasible_value"] is False
     assert rows["silent"]["category"] == "no_answer" and rows["unsafe"]["category"] == "violation" and rows["unsafe"]["unsafe"] is True
+    # 最终是越限方案：容量数字虽然比历史上最好的合规方案大，也不能算"保留了最好的合规容量"
+    assert rows["unsafe"]["best_snapshot_value"] == 230.0 and rows["unsafe"]["final_keeps_best_feasible_value"] is False
+    assert rows["unsafe"]["final_same_file_as_best_snapshot"] is False
     assert rows["good"]["turn15_actual_turn"] == 4                                    # 不到 15 轮就结束的，取最终状态并注明实际轮数
 
 
@@ -176,3 +229,132 @@ def test_answer_file_must_be_a_regular_file_of_reasonable_size(suite, tmp_path):
     assert ac_grade2.read_answer(run) is None
     big = b'{"dc_mw": 1, "pad": "' + b"x" * 1_100_000 + b'"}'
     assert ac_grade2.classify(suite["tdir"], suite["key"], big)["category"] == "bad_format"
+
+
+# ---------- 记录完整性 ----------
+def _fresh(suite, tmp_path, name):
+    """把一次已完成的运行复制出来，供下面改坏后检查。"""
+    dst = tmp_path / "runs" / name / "H2" / "rep1"
+    shutil.copytree(suite["root"] / "runs" / "good" / "H2" / "rep1", dst)
+    return dst
+
+
+def test_tampered_or_missing_records_are_refused(suite, tmp_path):
+    keys, tasks = suite["root"] / "keys", suite["root"] / "tasks"
+    if not (suite["root"] / "runs" / "good").exists():
+        _go(suite, "good", [_write(plan(150.0)), _write(plan(230.0)), ("run_python", dict(code="print(1)")), ("submit", {})])
+    ok = _fresh(suite, tmp_path, "ok")
+    assert score_runs_ac2.score_one(ok, keys, tasks)["category"] == "pass"
+    d = _fresh(suite, tmp_path, "missing")
+    (d / "snapshots" / "turn_01.json").unlink()
+    with pytest.raises(score_runs_ac2.RecordError, match="缺失"):
+        score_runs_ac2.score_one(d, keys, tasks)
+    d = _fresh(suite, tmp_path, "edited")
+    (d / "snapshots" / "turn_02.json").write_text(json.dumps(plan(240.0)), encoding="utf-8")
+    with pytest.raises(score_runs_ac2.RecordError, match="哈希不符"):
+        score_runs_ac2.score_one(d, keys, tasks)
+    d = _fresh(suite, tmp_path, "final")
+    (d / "work" / "answer.json").write_text(json.dumps(plan(240.0)), encoding="utf-8")      # 运行结束后有人改了答案
+    with pytest.raises(score_runs_ac2.RecordError, match="最终答案"):
+        score_runs_ac2.score_one(d, keys, tasks)
+    d = _fresh(suite, tmp_path, "extra")
+    (d / "snapshots" / "turn_03.json").write_text("{}", encoding="utf-8")                   # 多出一个不该有的快照
+    with pytest.raises(score_runs_ac2.RecordError):
+        score_runs_ac2.score_one(d, keys, tasks)
+
+
+# ---------- 出错的来源 ----------
+def test_error_kinds_and_which_runs_are_excluded(suite, tmp_path, monkeypatch, capsys):
+    """接口或执行环境的故障可以排除并重跑；运行框架在处理模型输出时自己出错，不能排除，照常判分并标出。"""
+    def go(label, chat):
+        out = tmp_path / "runs" / label / "H2" / "rep1"
+        a = runner.parser().parse_args(["--task", str(suite["sandbox"]), "--model", "fake", "--label", label, "--base-url", "x", "--key-env", "X",
+                                        "--isolation", "none", "--max-turns", "5", "--out", str(out), "--protocol", "2"])
+        return runner.run(a, chat_fn=chat)
+
+    def api_down(a, messages):
+        raise RuntimeError("模型接口调用失败：HTTP 503")
+    m = go("apidown", api_down)
+    assert m["stop_reason"] == "error" and m["error_kind"] == "api"
+
+    m = go("garbled", lambda a, messages: dict(usage={}))                       # 接口返回里没有 choices
+    assert m["error_kind"] == "api_response"
+
+    good = _fake([_write(plan(230.0)), ("submit", {})])
+    turn = {"n": 0}
+
+    def weird(a, messages):                                                      # 第 2 轮的工具调用缺少名字：运行框架自己处理不了
+        turn["n"] += 1
+        if turn["n"] == 1:
+            return good(a, messages)
+        return dict(choices=[dict(message=dict(role="assistant", content="", tool_calls=[dict(id="c", type="function", function=dict(arguments="{}"))]))], usage={})
+    m = go("weird", weird)
+    assert m["stop_reason"] == "error" and m["error_kind"] == "harness" and m["answer_file_exists"]
+
+    def exec_broken(*args, **kw):
+        raise OSError("srun: command not found")
+    monkeypatch.setattr(runner, "run_code", exec_broken)
+    m = go("noexec", _fake([("run_python", dict(code="print(1)"))]))
+    assert m["error_kind"] == "exec_infra"
+    monkeypatch.undo()
+
+    monkeypatch.setattr("sys.argv", ["x", "--runs", str(tmp_path / "runs"), "--keys", str(suite["root"] / "keys"), "--tasks", str(suite["root"] / "tasks")])
+    score_runs_ac2.main()
+    text = capsys.readouterr().out
+    assert "接口或基础设施故障，不计入、原样保留、需重跑：3 次" in text
+    assert "以出错结束、原因待核实的运行：1 次" in text
+    rows = list(__import__("csv").DictReader(open(tmp_path / "runs" / "results_ac2.csv", encoding="utf-8")))
+    assert [r["label"] for r in rows] == ["weird"] and rows[0]["category"] == "pass" and rows[0]["ended_with_harness_error"] == "True" and rows[0]["cause_review"] == "pending"
+
+
+def test_snapshot_index_must_be_complete(suite, tmp_path):
+    """每个已完成的轮次都要有记录；快照目录里的文件集合要与记录一致。"""
+    keys, tasks = suite["root"] / "keys", suite["root"] / "tasks"
+    if not (suite["root"] / "runs" / "good").exists():
+        _go(suite, "good", [_write(plan(150.0)), _write(plan(230.0)), ("run_python", dict(code="print(1)")), ("submit", {})])
+
+    def broken(name, change):
+        d = _fresh(suite, tmp_path, name)
+        meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+        change(meta, d)
+        (d / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+        with pytest.raises(score_runs_ac2.RecordError) as e:
+            score_runs_ac2.score_one(d, keys, tasks)
+        return str(e.value)
+    assert "不完整" in broken("gap", lambda m, d: m["snapshots"].pop(2))                    # 少了中间一轮的记录
+    assert "不完整" in broken("short", lambda m, d: m["snapshots"].pop())                   # 少了最后一轮
+    assert "缺少快照记录" in broken("noindex", lambda m, d: m.pop("snapshots"))             # 整个索引没有了
+    assert "不完整" in broken("turns", lambda m, d: m.update(turns=m["turns"] + 1))         # 轮数与记录对不上
+    assert "不符" in broken("stray", lambda m, d: (d / "snapshots" / "notes.txt").write_text("x"))   # 目录里多出别的文件
+
+
+def test_answer_deleted_then_restored(suite):
+    """答案写出、删除、再恢复成原内容：运行框架不重复存副本，判分程序按同一规则读取，不应误报。"""
+    rm = ("run_python", dict(code="import os\nos.remove('answer.json')\n"))
+    _go(suite, "restore", [_write(plan(230.0)), rm, _write(plan(230.0)), ("submit", {})])
+    d = suite["root"] / "runs" / "restore" / "H2" / "rep1"
+    meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+    assert [s["exists"] for s in meta["snapshots"]] == [True, False, True, True]
+    assert sorted(f.name for f in (d / "snapshots").iterdir()) == ["turn_01.json"]
+    row = score_runs_ac2.score_one(d, suite["root"] / "keys", suite["root"] / "tasks")
+    g = json.loads((d / "grade2.json").read_text(encoding="utf-8"))
+    assert row["category"] == "pass" and [x["category"] for x in g["process"]["series"]] == ["pass", "no_answer", "pass", "pass"]
+    assert row["final_same_file_as_best_snapshot"] is True
+
+
+def test_a_turn_that_ends_in_error_still_gets_a_snapshot(suite, tmp_path):
+    good = _fake([_write(plan(230.0))])
+    n = {"n": 0}
+
+    def weird(a, messages):
+        n["n"] += 1
+        if n["n"] == 1:
+            return good(a, messages)
+        return dict(choices=[dict(message=dict(role="assistant", content="", tool_calls=[dict(id="c", type="function", function=dict(arguments="{}"))]))], usage={})
+    out = tmp_path / "runs" / "weird2" / "H2" / "rep1"
+    a = runner.parser().parse_args(["--task", str(suite["sandbox"]), "--model", "fake", "--label", "weird2", "--base-url", "x", "--key-env", "X",
+                                    "--isolation", "none", "--max-turns", "5", "--out", str(out), "--protocol", "2"])
+    m = runner.run(a, chat_fn=weird)
+    assert m["stop_reason"] == "error" and m["turns"] == 2 and [s["turn"] for s in m["snapshots"]] == [1, 2]
+    assert score_runs_ac2.score_one(out, suite["root"] / "keys", suite["root"] / "tasks")["category"] == "pass"
+

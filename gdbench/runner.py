@@ -160,6 +160,7 @@ def run(a, chat_fn=chat) -> dict:
              prompt_tokens=0, completion_tokens=0, cached_tokens=0, submitted=False, stop_reason=None)
     log = open(out / "transcript.jsonl", "w", encoding="utf-8")
     t0, step = time.time(), 0
+    stage = "harness"
     snaps, last_sha = [], None
 
     def snapshot():
@@ -186,7 +187,11 @@ def run(a, chat_fn=chat) -> dict:
             if m["prompt_tokens"] + m["completion_tokens"] > a.max_tokens:
                 m["stop_reason"] = "token_budget"
                 break
+            stage = "api"                                   # 记下当前在做什么，出错时据此区分来源（协议 2 的判分要用）
             resp = chat_fn(a, messages)
+            stage = "api_response"
+            _ = resp["choices"][0]["message"]
+            stage = "harness"
             m["turns"] += 1
             m["model_reported"] = resp.get("model", m.get("model_reported"))   # 接口实际返回的模型标识
             u = resp.get("usage") or {}
@@ -220,7 +225,9 @@ def run(a, chat_fn=chat) -> dict:
                         result = "调用格式错误：参数必须是 JSON 对象，且含字符串字段 code。"
                     else:
                         step += 1
+                        stage = "exec_infra"
                         r = run_code(work, code, step, a)
+                        stage = "harness"
                         m["python_runs"] += 1
                         m["python_errors"] += int(r["returncode"] != 0)
                         m["python_timeouts"] += int(r["timed_out"])
@@ -241,6 +248,14 @@ def run(a, chat_fn=chat) -> dict:
     except Exception as e:
         m["stop_reason"] = "error"
         m["error"] = repr(e)
+        # api：模型接口调用失败；api_response：接口返回的内容不成形；exec_infra：代码执行环境（srun、容器）失败；
+        # harness：运行框架自身在处理模型输出时出错。前三种是接口或基础设施故障；最后一种不是，不能自动排除。
+        m["error_kind"] = locals().get("stage", "harness")
+        if proto == 2 and m["turns"] > (snaps[-1]["turn"] if snaps else 0):      # 这一轮中途出错：补记这一轮的答案状态，保证每个已开始的轮次都有记录
+            try:
+                snapshot()
+            except Exception as e2:
+                m["snapshot_error"] = repr(e2)
     log.close()
     m["wall_seconds"] = round(time.time() - t0, 1)
     m["answer_file_exists"] = (work / "answer.json").exists()
