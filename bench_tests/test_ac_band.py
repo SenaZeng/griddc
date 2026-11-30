@@ -71,3 +71,37 @@ def test_reference_that_fails_its_own_level_is_reported(case):
 
 def test_flag_threshold():
     assert B.FLAG == 0.005 and B.LEVELS == (0.001, 0.0, -0.005, -0.009) and B.EPS == 1e-4
+
+
+def test_plans_that_pass_standard_checks_but_miss_their_level_are_kept_separately(case, monkeypatch):
+    """求解某一档时得到的方案，通过了标准校验却不满足该档条件：不进入该档，但要计入"标准校验容差下的最佳已知接受容量"。
+    另外，在较松档位求出、实际上满足名义约束的方案，记入补充的名义容量，不改动按档位顺序算出的结果。"""
+    d, dual, ref, ref_mw, analytic = case
+    m = ACModel.from_dir(d)
+    real = FastAC.nlp
+
+    def shifted(self, x0, margin=0.001, maxiter=300, log=lambda s: None, fix_dc=None):
+        # 替身求解器：被要求按名义档求解时，实际按 −0.005 档求解（给出的方案超出名义约束，但在标准容差之内）
+        return real(self, x0, margin=-0.005 if margin == 0.0 else margin, maxiter=maxiter, log=log, fix_dc=fix_dc)
+    monkeypatch.setattr(FastAC, "nlp", shifted)
+    r = B.band(d, dual, ref, ref_mw)
+    lv0 = r["levels"][1]
+    assert lv0["dc_mw"] == ref["dc_mw"] and lv0["source"] == ["frozen_reference", None]          # 名义档没有自己的有效方案，按候选保留取参考方案
+    assert r["n_standard_only"] >= 1
+    assert r["best_known_accepted_mw"] >= analytic[-0.009] - 2e-3                                 # 接受容量取到了最松的方案
+    assert r["best_known_nominal_mw"] == ref["dc_mw"] and r["best_known_nominal_any_mw"] == ref["dc_mw"]
+    assert r["best_known_accepted"]["margin"] < 0 and r["monotone"]
+
+
+def test_nominal_supplement_can_come_from_a_looser_level(case, monkeypatch):
+    d, dual, ref, ref_mw, analytic = case
+    real = FastAC.nlp
+
+    def conservative(self, x0, margin=0.001, maxiter=300, log=lambda s: None, fix_dc=None):
+        # 替身求解器：名义档按 +0.001 求（偏保守），−0.005 档按 0 求（它的结果其实满足名义约束，而且比名义档自己的好）
+        return real(self, x0, margin={0.0: 0.001, -0.005: 0.0}.get(margin, margin), maxiter=maxiter, log=log, fix_dc=fix_dc)
+    monkeypatch.setattr(FastAC, "nlp", conservative)
+    r = B.band(d, dual, ref, ref_mw)
+    assert abs(r["best_known_nominal_mw"] - analytic[0.001]) < 2e-3                               # 按档位顺序算出的名义档结果不事后改
+    assert abs(r["best_known_nominal_any_mw"] - analytic[0.0]) < 2e-3 and r["best_known_nominal_any"]["source"][0] == -0.005
+

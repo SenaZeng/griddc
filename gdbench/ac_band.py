@@ -75,7 +75,7 @@ def level_ok(c: dict, level: float) -> bool:
 
 def _solve(m, fast, task_dir, dual, level, x0, log):
     """一个初值：求解后重启，规则同文档 14（从已确认的最好方案出发；连续两次提高都小于门槛就停）。确认用本档的两项条件。"""
-    best, hist, small, converged = None, [], 0, False
+    best, hist, small, converged, seen = None, [], 0, False, []
     for r in range(O.MAX_RESTART + 1):
         try:
             x = fast.nlp(x0 if best is None else best["x"], margin=level)[0]
@@ -85,6 +85,7 @@ def _solve(m, fast, task_dir, dual, level, x0, log):
         plan = m.unpack(x)
         c = confirm(task_dir, dual, plan)
         ok = level_ok(c, level)
+        seen.append(dict(dc=float(x[0]), plan=plan, confirm=c))        # 每个求解结果都留下，不论是否满足本档条件
         if ok and (best is None or x[0] > best["dc"] + 1e-9):
             gain = float(x[0] - best["dc"]) if best else float("inf")
             best, outcome = dict(x=np.array(x, float), dc=float(x[0]), plan=plan, confirm=c), "improved"
@@ -99,7 +100,7 @@ def _solve(m, fast, task_dir, dual, level, x0, log):
             if small >= 2:
                 converged = True
                 break
-    return dict(found=best is not None, converged=converged, solver_dc=hist[-1].get("dc") if hist else None, history=hist, best=best)
+    return dict(found=best is not None, converged=converged, solver_dc=hist[-1].get("dc") if hist else None, history=hist, best=best, seen=seen)
 
 
 def band(task_dir, dual, reference_plan, frozen_reference_mw, log=lambda s: None) -> dict:
@@ -110,6 +111,7 @@ def band(task_dir, dual, reference_plan, frozen_reference_mw, log=lambda s: None
     ref_c = confirm(task_dir, dual, reference_plan)
     pool = [dict(dc=float(reference_plan["dc_mw"]), plan=reference_plan, confirm=ref_c, source=("frozen_reference", None))]
     levels, notes = [], []
+    others = []          # 通过了标准接受条件、但不满足求解时那一档条件的方案：不进入该档，只用于"标准校验容差下的最佳已知接受容量"
     if not level_ok(ref_c, LEVELS[0]):
         notes.append(f"冻结的参考方案不满足 +0.001 档的档位条件（合并判定 {ref_c['status']}，最小余量 {ref_c['margin']}）；冻结参考容量不变")
     for lv in LEVELS:
@@ -121,6 +123,7 @@ def band(task_dir, dual, reference_plan, frozen_reference_mw, log=lambda s: None
                 runs.append(dict(start=start, found=r["found"], converged=r["converged"], solver_dc=r["solver_dc"], history=r["history"]))
                 if r["found"]:
                     pool.append(dict(dc=r["best"]["dc"], plan=r["best"]["plan"], confirm=r["best"]["confirm"], source=(lv, start)))
+                others += [dict(s, source=(lv, start)) for s in r.get("seen", []) if s["confirm"]["standard_ok"] and not level_ok(s["confirm"], lv)]
         valid = [c for c in pool if level_ok(c["confirm"], lv)]
         b = max(valid, key=lambda c: c["dc"]) if valid else None
         own = [r["solver_dc"] for r in runs if r["solver_dc"] is not None]
@@ -132,9 +135,16 @@ def band(task_dir, dual, reference_plan, frozen_reference_mw, log=lambda s: None
     dcs = [x["dc_mw"] for x in levels]
     width = None if dcs[0] is None or dcs[-1] is None else dcs[-1] - dcs[0]
     rel = None if width is None else width / frozen_reference_mw
-    standard = [c for c in pool if c["confirm"]["standard_ok"]]
+    standard = [c for c in pool + others if c["confirm"]["standard_ok"]]
+    nominal = [c for c in pool + others if level_ok(c["confirm"], 0.0)]          # 所有求解里实际满足名义约束的方案，不论是在哪一档求出的
+    top = lambda cs: max(cs, key=lambda c: c["dc"]) if cs else None
+    acc, nom = top(standard), top(nominal)
     return dict(levels=levels, frozen_reference_mw=float(frozen_reference_mw),
-                best_known_nominal_mw=dcs[1],                                                # 名义约束下的最佳已知可行容量（0.000 档）
-                best_known_accepted_mw=max(c["dc"] for c in standard) if standard else None,   # 标准校验容差下的最佳已知接受容量
+                best_known_nominal_mw=dcs[1],                                                # 名义约束下的最佳已知可行容量（0.000 档，按档位顺序算出的结果，不事后改）
+                best_known_nominal_any_mw=None if nom is None else nom["dc"],                 # 补充记录：全部求解里实际满足名义约束的最大容量（可能出自更松的档位）
+                best_known_nominal_any=None if nom is None else dict(plan=nom["plan"], source=list(nom["source"]), margin=nom["confirm"]["margin"]),
+                best_known_accepted_mw=None if acc is None else acc["dc"],                    # 标准校验容差下的最佳已知接受容量（含不满足档位条件、但通过标准校验的方案）
+                best_known_accepted=None if acc is None else dict(plan=acc["plan"], source=list(acc["source"]), margin=acc["confirm"]["margin"]),
+                n_standard_only=len(others),
                 width_mw=width, width_rel=rel, flagged=bool(rel is not None and rel >= FLAG),
                 monotone=all(a is not None and b is not None and b >= a - 1e-9 for a, b in zip(dcs, dcs[1:])), notes=notes)
