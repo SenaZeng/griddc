@@ -30,6 +30,15 @@ SYSTEM = """你在一个隔离的工作目录里完成一道电力系统计算�
 - 按题面要求把答案写入当前目录的 `answer.json`，然后调用 `submit` 结束。提交后不能再修改。
 - 你最多可以进行 {max_turns} 轮，每次工具返回的末尾会告诉你还剩几轮。轮数用完时没有 `answer.json` 就算没有作答，请留出余量。"""
 
+# 协议 2（文档 13 第 5、7 节，用于新的交流题组）：允许声明"没有找到合规方案"；每轮结束后保存答案快照。
+# 协议 1 的文字和行为保持原样，直流 12 题和 AC01 的历史运行都是协议 1。
+SYSTEM_V2 = SYSTEM.replace("轮数用完时没有 `answer.json` 就算没有作答，请留出余量。",
+                           "轮数用完时以当时的 `answer.json` 为准；没有这个文件记为没有留下答案。请留出余量。")
+assert SYSTEM_V2 != SYSTEM
+REMIND = {1: "\n\n[只剩 {left} 轮。请现在把答案写入 answer.json 并调用 submit。]",
+          2: "\n\n[只剩 {left} 轮。请现在写入答案，或声明没有找到合规方案，然后调用 submit。]"}
+SNAP_LIMIT = 1_000_000      # 快照只保存不超过这个字节数的答案文件
+
 TOOLS = [
     {"type": "function", "function": {
         "name": "run_python",
@@ -137,19 +146,41 @@ def run(a, chat_fn=chat) -> dict:
         raise SystemExit(f"{out} 已存在。每次运行使用新的目录，不覆盖旧记录。")
     work = out / "work"
     shutil.copytree(task, work)          # 每次运行一份全新的题目副本，互不可见
-    messages = [dict(role="system", content=SYSTEM.format(exec_timeout=a.exec_timeout, max_turns=a.max_turns)),
+    proto = int(getattr(a, "protocol", 1))
+    messages = [dict(role="system", content=(SYSTEM_V2 if proto == 2 else SYSTEM).format(exec_timeout=a.exec_timeout, max_turns=a.max_turns)),
                 dict(role="user", content="请开始。题面在 `prompt.md`。")]
     try:
         import pandapower
         ppv = pandapower.__version__
     except Exception:
         ppv = None
-    m = dict(pandapower=ppv, runner_version=3, exec_threads=THREADS, exec_node=os.environ.get("SLURM_JOB_NODELIST"), task=task.name, model=a.model, label=a.label or a.model, rep=a.rep, base_url=a.base_url, extra=a.extra,
+    m = dict(pandapower=ppv, runner_version=3 if proto == 1 else 4, protocol=proto, max_tokens=a.max_tokens, exec_threads=THREADS, exec_node=os.environ.get("SLURM_JOB_NODELIST"), task=task.name, model=a.model, label=a.label or a.model, rep=a.rep, base_url=a.base_url, extra=a.extra,
              isolation=a.isolation, max_turns=a.max_turns, exec_timeout=a.exec_timeout, started=time.strftime("%Y-%m-%d %H:%M:%S"),
              turns=0, tool_calls=0, python_runs=0, python_errors=0, python_timeouts=0, bad_tool_calls=0,
              prompt_tokens=0, completion_tokens=0, cached_tokens=0, submitted=False, stop_reason=None)
     log = open(out / "transcript.jsonl", "w", encoding="utf-8")
     t0, step = time.time(), 0
+    snaps, last_sha = [], None
+
+    def snapshot():
+        """一轮结束后记下答案文件的状态。副本放在工作目录之外（模型看不到），不向模型反馈任何信息。"""
+        nonlocal last_sha
+        if proto != 2:
+            return
+        f = work / "answer.json"
+        rec = dict(turn=m["turns"], exists=False, sha256=None, bytes=None, prompt_tokens=m["prompt_tokens"], completion_tokens=m["completion_tokens"],
+                   seconds=round(time.time() - t0, 1))
+        if f.is_file() and not f.is_symlink():
+            size = f.stat().st_size
+            rec.update(exists=True, bytes=size)
+            if size <= SNAP_LIMIT:
+                data = f.read_bytes()
+                rec["sha256"] = hashlib.sha256(data).hexdigest()
+                if rec["sha256"] != last_sha:              # 内容没变就不重复存，只记哈希
+                    (out / "snapshots").mkdir(exist_ok=True)
+                    (out / "snapshots" / f"turn_{m['turns']:02d}.json").write_bytes(data)
+                last_sha = rec["sha256"]
+        snaps.append(rec)
     try:
         while m["turns"] < a.max_turns:
             if m["prompt_tokens"] + m["completion_tokens"] > a.max_tokens:
@@ -167,6 +198,7 @@ def run(a, chat_fn=chat) -> dict:
             log.write(json.dumps(dict(turn=m["turns"], message=msg, usage=u), ensure_ascii=False) + "\n")
             calls = msg.get("tool_calls") or []
             if not calls:
+                snapshot()
                 if m["turns"] < a.max_turns:   # 没有调用工具也没有提交：提醒一次后继续
                     messages.append(dict(role="user", content="请继续。完成后把答案写入 answer.json 并调用 submit。"))
                     continue
@@ -199,8 +231,9 @@ def run(a, chat_fn=chat) -> dict:
                     result = f"没有名为 {fn} 的工具。"
                 left = a.max_turns - m["turns"]
                 note = f"\n\n[还剩 {left} 轮]" if left > 3 else (
-                    f"\n\n[只剩 {left} 轮。请现在把答案写入 answer.json 并调用 submit。]" if left > 0 else "\n\n[轮数已用完]")
+                    REMIND[proto].format(left=left) if left > 0 else "\n\n[轮数已用完]")
                 messages.append(dict(role="tool", tool_call_id=c.get("id"), content=result + ("" if fn == "submit" else note)))
+            snapshot()
             if m["submitted"]:
                 m["stop_reason"] = "submitted"
                 break
@@ -211,6 +244,10 @@ def run(a, chat_fn=chat) -> dict:
     log.close()
     m["wall_seconds"] = round(time.time() - t0, 1)
     m["answer_file_exists"] = (work / "answer.json").exists()
+    if proto == 2:
+        m["snapshots"] = snaps
+        m["nonzero_returncodes"] = m["python_errors"]      # 文档 13：这个数是"非零返回码次数"，不等于模型出错的次数
+        m["uncached_prompt_tokens"] = m["prompt_tokens"] - m["cached_tokens"]
     (out / "meta.json").write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"{m['label']} {m['task']} rep{m['rep']}: {m['stop_reason']}，{m['turns']} 轮，运行代码 {m['python_runs']} 次"
           f"（报错 {m['python_errors']}），输入 {m['prompt_tokens']} 输出 {m['completion_tokens']} token，{m['wall_seconds']} 秒 -> {out}")
@@ -235,6 +272,8 @@ def parser():
     ap.add_argument("--max-tokens", type=int, default=1_500_000, help="单次运行输入加输出的 token 上限")
     ap.add_argument("--exec-timeout", type=int, default=600)
     ap.add_argument("--api-timeout", type=int, default=900)
+    ap.add_argument("--protocol", type=int, choices=[1, 2], default=1,
+                    help="1：直流 12 题和 AC01 用的原协议；2：新交流题组（可声明没有找到合规方案，每轮保存答案快照）")
     return ap
 
 

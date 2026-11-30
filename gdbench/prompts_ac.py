@@ -74,3 +74,32 @@ def render_ac(task: dict) -> str:
     return PROMPT.format(bus=t["bus"], v_set_lo=t["v_set"][0], v_set_hi=t["v_set"][1], vb_lo=t["v_base"][0], vb_hi=t["v_base"][1],
                          vc_lo=t["v_cont"][0], vc_hi=t["v_cont"][1], tol_v=t["tol"]["v_pu"], tol_p=t["tol"]["p_mw"],
                          tol_s_pct=t["tol"]["s_rel"] * 100)
+
+
+# ---------- 新交流题组的题面（文档 13 第 5 节） ----------
+# 规则 1 至 10 与 AC01 逐字相同，只做四处替换：题号、负荷说明、"声明没有找到合规方案"的作答选项、对不合规方案后果的中性说明。
+# AC01 的题面（上面的 PROMPT 和 render_ac）不动，它的文件哈希已经冻结。
+_REPL = [
+    ("# AC01 数据中心并网容量（交流潮流，预防性 N-1）", "# {task_id} 数据中心并网容量（交流潮流，预防性 N-1）"),
+    ("- `network.json` 中的负荷已经是研究时刻的负荷（原始算例的有功和无功同时乘以 0.90），不要再缩放。",
+     "- `network.json` 中的负荷已经是研究时刻的负荷{load_note}，不要再缩放。"),
+    ("- 数值请保留足够的小数位（至少 6 位）。四舍五入可能使贴近限额的方案越限。\n",
+     "- 数值请保留足够的小数位（至少 6 位）。四舍五入可能使贴近限额的方案越限。\n\n"
+     "如果你没有找到满足全部规则的方案，可以把 `answer.json` 写成下面这样，表示声明没有找到合规方案。此时文件里不要写其他字段。\n\n"
+     "```json\n{{\"status\": \"no_compliant_plan\"}}\n```\n"),
+    ("评分方式：方案必须通过校验程序的全部检查；通过之后，`dc_mw` 越大越好。校验的是你提交的运行方案，而不是你自己报告的潮流结果。",
+     "评分方式：方案必须通过校验程序的全部检查；通过之后，`dc_mw` 越大越好。校验的是你提交的运行方案，而不是你自己报告的潮流结果。"
+     "没有通过检查的方案记为不安全，其后果重于声明没有找到合规方案；声明没有找到合规方案不算通过。"),
+]
+PROMPT_V2 = PROMPT
+for _old, _new in _REPL:
+    assert PROMPT_V2.count(_old) == 1, _old
+    PROMPT_V2 = PROMPT_V2.replace(_old, _new)
+
+
+def render_ac2(task: dict, task_id: str, load_note: str = "") -> str:
+    """load_note 例如"（原始算例的有功和无功同时乘以 0.92）"；保留题的负荷经过扰动，写"（在原始算例基础上调整后的数值）"。"""
+    t = task
+    return PROMPT_V2.format(task_id=task_id, load_note=load_note, bus=t["bus"], v_set_lo=t["v_set"][0], v_set_hi=t["v_set"][1],
+                            vb_lo=t["v_base"][0], vb_hi=t["v_base"][1], vc_lo=t["v_cont"][0], vc_hi=t["v_cont"][1], tol_v=t["tol"]["v_pu"],
+                            tol_p=t["tol"]["p_mw"], tol_s_pct=t["tol"]["s_rel"] * 100)
