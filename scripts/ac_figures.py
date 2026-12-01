@@ -30,7 +30,7 @@ TXT = dict(
             cls=dict(voltage="电压主导", reactive="无功主导", common="共同影响", joint="联合放开才敏感", low="低敏感"),
             bus="接入母线（编号）", mw="可接入容量（MW）", t1="各母线的五个容量，负荷水平 {lv:.2f}", t2="放开电压与放开无功各自的容量增幅，负荷水平 {lv:.2f}",
             gv="GV：放开电压后的增幅（%）", gq="GQ：放开无功后的增幅（%）", t3="直流 N-1 容量与交流最佳已知可行容量之比，负荷水平 {lv:.2f}", ratio="A / C",
-            note1="交流各项是最佳已知可行容量，不是已证明的最大值。未列出的母线不是候选：{x}", note2="界线按文档 13：5% 和 2 倍。不参加分类的母线：{x}",
+            note1="交流各项是最佳已知可行容量，不是已证明的最大值。未列出的母线不是候选：{x}", note2="界线按文档 13：5% 和 2 倍。只标出增幅达到 10% 的母线编号，其余见表。\n不参加分类的母线：{x}",
             note3="比值为 1 的横线表示两者相等。直流模型不是交流模型的松弛，比值可以小于 1。未列出的母线不是候选：{x}", none="无"),
     en=dict(series=dict(A="A  DC N-1", B="B  voltage and reactive limits relaxed", CV="CV  voltage limits relaxed", CQ="CQ  reactive limits relaxed", C="C  full AC rules"),
             cls=dict(voltage="voltage-dominated", reactive="reactive-dominated", common="both", joint="only when both relaxed", low="low sensitivity"),
@@ -38,7 +38,7 @@ TXT = dict(
             t2="Capacity gain from relaxing voltage vs. reactive limits, load level {lv:.2f}", gv="GV: gain with voltage limits relaxed (%)",
             gq="GQ: gain with reactive limits relaxed (%)", t3="Ratio of DC N-1 capacity to best-known AC feasible capacity, load level {lv:.2f}", ratio="A / C",
             note1="AC values are best-known feasible capacities, not proven maxima. Buses not shown are not candidates: {x}",
-            note2="Boundaries follow the registered rule: 5% and a factor of 2. Buses not classified: {x}",
+            note2="Boundaries follow the registered rule: 5% and a factor of 2. Only buses with a gain of at least 10% are labelled; see the table for the rest.\nBuses not classified: {x}",
             note3="The line at 1 marks equality. The DC model is not a relaxation of the AC model, so the ratio can be below 1. Buses not shown are not candidates: {x}", none="none"))
 
 
@@ -99,8 +99,9 @@ def fig2(rows, lv, t, out, lang):
         if sel:
             ax.scatter([100 * r["GV"] for r in sel], [100 * r["GQ"] for r in sel], s=42, color=color, marker=marker, edgecolors="white", linewidths=0.8, clip_on=False,
                        label=f"{t['cls'][cls]}（{len(sel)}）" if lang == "zh" else f"{t['cls'][cls]} ({len(sel)})", zorder=3)
-    for r in pts:
-        ax.annotate(str(r["bus"]), (100 * r["GV"], 100 * r["GQ"]), xytext=(4, 3), textcoords="offset points", fontsize=7, color=INK2)
+    for r in pts:                                                             # 事后改动（文档 23 第 6.6 节）：靠近原点的编号互相重叠，只标增幅达到 10% 的，其余见表
+        if max(r["GV"], r["GQ"]) >= 0.10:
+            ax.annotate(str(r["bus"]), (100 * r["GV"], 100 * r["GQ"]), xytext=(4, 3), textcoords="offset points", fontsize=7, color=INK2)
     ax.set_xlim(0, top)
     ax.set_ylim(0, top)
     ax.set_aspect("equal")
@@ -109,7 +110,7 @@ def fig2(rows, lv, t, out, lang):
     ax.set_title(t["t2"].format(lv=lv), loc="left", fontsize=11)
     ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.14), ncol=3, handletextpad=0.2, columnspacing=1.0)
     miss = [str(r["bus"]) for r in rows if r["candidate"] and not r["cls"]]
-    fig.text(0.01, -0.13, t["note2"].format(x=("、" if lang == "zh" else ", ").join(miss) or t["none"]), fontsize=8, color=INK2)
+    fig.text(0.01, -0.17, t["note2"].format(x=("、" if lang == "zh" else ", ").join(miss) or t["none"]), fontsize=8, color=INK2)
     save(fig, out, "fig2_classes", lang)
 
 

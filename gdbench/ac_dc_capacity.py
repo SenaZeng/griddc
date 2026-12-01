@@ -13,6 +13,13 @@ from scipy.optimize import linprog
 
 
 def dc_n1_capacity(task_dir, bus=None) -> float:
+    """文档 13 的对照 A，也就是文档 21 的 DC-B。数值与拆分之前完全相同。"""
+    return dc_n1_solution(task_dir, bus)["dc_mw"]
+
+
+def dc_n1_solution(task_dir, bus=None, n1=True) -> dict:
+    """同一个线性规划，另外返回求解器给出的那份发电安排（文档 21 问题二要用，原样保存，不另挑）。
+    n1=False 时去掉全部停运约束，得到辅助量 DC-N0。没有可行解时 dc_mw 为 nan、p_mw 为 None。"""
     d = Path(task_dir)
     net = pp.from_json(str(d / "network.json"))
     task = json.loads((d / "task_ac.json").read_text(encoding="utf-8"))
@@ -44,7 +51,7 @@ def dc_n1_capacity(task_dir, bus=None) -> float:
     bridges = {frozenset(e) for e in nx.bridges(g)}
     A0, b0 = H @ M, H @ load
     rows, rhs = [A0, -A0], [normal + b0, normal - b0]
-    for k in range(nl):
+    for k in (range(nl) if n1 else ()):
         e = frozenset((f[k], t[k]))
         if e in bridges and cnt[e] == 1:
             continue
@@ -57,4 +64,7 @@ def dc_n1_capacity(task_dir, bus=None) -> float:
     c[-1] = -1
     res = linprog(c, A_ub=np.vstack(rows), b_ub=np.concatenate(rhs), A_eq=np.r_[np.ones(ng), -1.0][None, :], b_eq=[load.sum()],
                   bounds=[(0, p) for p in pmax] + [(0, None)], method="highs")
-    return float(res.x[-1]) if res.status == 0 else float("nan")
+    if res.status != 0:                                   # 2 是求解器判定无可行解；其余（迭代上限、数值困难等）是求解失败，不能当作无可行容量
+        return dict(dc_mw=float("nan"), p_mw=None, status=int(res.status), outcome="infeasible" if res.status == 2 else "solver_failure", message=str(res.message))
+    names = [f"gen_{i}" for i in net.gen.index] + ["ext_grid_0"]
+    return dict(dc_mw=float(res.x[-1]), p_mw={u: float(v) for u, v in zip(names, res.x[:ng])}, status=0, outcome="optimal")
