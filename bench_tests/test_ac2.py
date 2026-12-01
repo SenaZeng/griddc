@@ -276,6 +276,29 @@ def test_restore_returns_a_compliant_plan_and_zero_for_compliant_input(f27, plan
     assert D.restore(f27, xin, xref, 274.85)["distance"] < 1e-6        # 本来就合规的方案不需要调整
 
 
+def test_mw_only_distance(f27, plan27, m27, dual):
+    """只在有功量上量的距离（文档 15 的 2026-12-01 登记）：单位 MW，电压设定值可以动但不计入。"""
+    from gdbench import ac_distance as D
+    xref = m27.pack(plan27)
+    bad = copy.deepcopy(plan27)
+    bad["dc_mw"] += 60
+    xb = m27.pack(bad)
+    a = D.restore(f27, xb, xref, 274.85, mw_only=True)
+    assert a["found"] and a["unit"] == "MW" and dual.verify(m27.unpack(a["x"]))["status"] == "feasible"
+    dx = a["x"] - xb
+    assert a["distance"] == pytest.approx(float(np.linalg.norm(dx[:1 + m27.ng])))          # 距离就是有功量调整的欧氏范数
+    assert 0 < a["distance"] <= 60 + 1e-6                                                   # 把多报的 60 MW 全部退掉、别的不动是一个可行的调整，最小调整不会比它大
+    b = D.restore(f27, xb, xref, 274.85)                                                    # 归一化口径：结果的单位不同，原有行为不变
+    assert b["unit"] == "normalized" and b["found"]
+    r = D.radius(f27, xref, 274.85, mw_only=True)
+    assert -1e-3 <= r["radius"] < 1.0 and not r["not_converged"]                            # 贴着边界的方案，沿有功方向的距离接近 0（MW）
+    assert D.radius(f27, xb, 274.85, mw_only=True)["radius"] < 0
+    inside = copy.deepcopy(plan27)
+    inside["dc_mw"] -= 30
+    xin, g = f27.nlp(m27.pack(inside), margin=0.0, fix_dc=inside["dc_mw"])
+    assert D.restore(f27, xin, xref, 274.85, mw_only=True)["distance"] < 1e-2          # 本来就合规：不到 0.01 MW
+
+
 # ---------- 凸松弛的上界 ----------
 def test_relaxation_formulas_hold_at_a_compliant_plan(f27, plan27, m27):
     from gdbench import ac_relax as R

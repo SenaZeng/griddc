@@ -50,6 +50,7 @@ def variant_dir(task_dir, out, change: dict) -> Path:
         lim = pd.read_csv(out / "limits_ac.csv")
         lim["emergency_mva"] = (lim.normal_mva * change["emerg_factor"]).round(3)
         lim.to_csv(out / "limits_ac.csv", index=False)
+    changed = []
     if change.get("qmin0"):                                        # 参考解程序从 network.json 读无功下限，校验器从 generators_ac.csv 读：两处都改
         n = pp.from_json(str(out / "network.json"))
         for i in n.gen.index:
@@ -59,8 +60,11 @@ def variant_dir(task_dir, out, change: dict) -> Path:
             n.ext_grid.loc[n.ext_grid.index[0], "min_q_mvar"] = 0.0
         pp.to_json(n, str(out / "network.json"))
         g = pd.read_csv(out / "generators_ac.csv")
+        changed = [dict(unit_id=r.unit_id, bus=int(r.bus), matpower_bus=int(r.matpower_bus), role=r.role, q_min_mvar_before=float(r.q_min_mvar))
+                   for r in g[g.q_min_mvar > 0].itertuples()]          # 实际改了哪几台，记下来（文档 17：原始算例里是 MATPOWER 编号 30、32 两台）
         g.loc[g.q_min_mvar > 0, "q_min_mvar"] = 0
         g.to_csv(out / "generators_ac.csv", index=False)
+    (out / "variant_change.json").write_text(json.dumps(dict(change=change, units_changed=changed), ensure_ascii=False, indent=1), encoding="utf-8")
     (out / "task_ac.json").write_text(json.dumps(task, ensure_ascii=False, indent=1), encoding="utf-8")
     check_consistent(out)
     return out
@@ -71,10 +75,13 @@ def check_consistent(d):
     d = Path(d)
     task, lim, g = json.loads((d / "task_ac.json").read_text(encoding="utf-8")), pd.read_csv(d / "limits_ac.csv"), pd.read_csv(d / "generators_ac.csv")
     n = pp.from_json(str(d / "network.json"))
-    if not np.allclose(lim.emergency_mva.values, lim.normal_mva.values * task["emerg_factor"], atol=2e-3):
+    # rtol=0：只按写明的绝对误差比较（默认的相对误差在限额上千 MVA 时会放过超过 2e-3 的差别）
+    if not np.allclose(lim.emergency_mva.values, lim.normal_mva.values * task["emerg_factor"], rtol=0, atol=2e-3):
         raise SystemExit(f"{d}：limits_ac.csv 的事故后限额与 task_ac.json 的倍数不一致")
-    q_net = np.r_[n.gen.min_q_mvar.values, n.ext_grid.min_q_mvar.values].astype(float)
-    if not np.allclose(q_net, g.q_min_mvar.values.astype(float), atol=1e-6):
+    q_net = {f"gen_{i}": float(v) for i, v in n.gen.min_q_mvar.items()}          # 按机组编号对齐，不依赖文件里的排列顺序
+    q_net.update({f"ext_grid_{i}": float(v) for i, v in n.ext_grid.min_q_mvar.items()})
+    q_csv = {u: float(v) for u, v in zip(g.unit_id, g.q_min_mvar)}
+    if len(q_csv) != len(g) or set(q_net) != set(q_csv) or any(abs(q_net[u] - q_csv[u]) > 1e-6 for u in q_net):
         raise SystemExit(f"{d}：network.json 与 generators_ac.csv 的机组无功下限不一致")
 
 
@@ -91,7 +98,9 @@ def binding(task_dir, dual, plan) -> dict:
         kinds.append("voltage_setpoint")
     if any(min(p - units.at[u, "p_min_mw"], units.at[u, "p_max_mw"] - p) <= BIND_P for u, p in plan["p_mw"].items()):
         kinds.append("unit_p")
-    return dict(kinds=kinds, margin=c["margin"], where=c["where"], by_kind_a=c.get("by_kind_a"), by_kind_b=c.get("by_kind_b"), dual=c["dual"])
+    over = sorted({name for side in ("by_kind_a", "by_kind_b") for name, v in (c.get(side) or {}).items() if v.get("margin", 0) < 0})
+    # over：余量为负的种类，即方案在校验容差之内略超名义限额。它们也在 kinds 里，但不能说成"距限额不超过门槛"，要分开说明。
+    return dict(kinds=kinds, over_nominal_kinds=over, margin=c["margin"], where=c["where"], by_kind_a=c.get("by_kind_a"), by_kind_b=c.get("by_kind_b"), dual=c["dual"])
 
 
 def solve_case(vdir, s0_plan, workers=1, log=lambda s: None) -> dict:
@@ -109,6 +118,9 @@ def solve_case(vdir, s0_plan, workers=1, log=lambda s: None) -> dict:
             runs.append(dict(method=method, start=start, found=False, converged=False, error=repr(e)))
             log(f"      {method} {start}：求解出错 {e!r}")
             continue
+        if r["found"] and not (np.isfinite(float(r["dc_mw"])) and abs(float(r["plan"]["dc_mw"]) - float(r["dc_mw"])) <= 1e-9):
+            runs.append(dict(method=method, start=start, found=False, converged=False, error="求解器返回的容量与方案里的数据中心功率不一致"))
+            continue
         st = dual.verify(r["plan"])["status"] if r["found"] else None
         runs.append(dict(method=method, start=start, found=r["found"], converged=r["converged"], restarts=r.get("restarts"), dc_mw=r.get("dc_mw"), dual_status=st))
         log(f"      {method} {start}：找到 {r['found']}，达到停止条件 {r['converged']}，容量 {r.get('dc_mw')}，合并判定 {st}")
@@ -120,6 +132,12 @@ def solve_case(vdir, s0_plan, workers=1, log=lambda s: None) -> dict:
 def sensitivity(task_dir, reference_plan, frozen_reference_mw, work_dir, workers=1, log=lambda s: None) -> dict:
     """一道题的全部七个取值。work_dir 用来放改动后的题目目录（保留题时必须在不公开目录里）。"""
     work, problems, notes, solved, dirs = Path(work_dir), [], [], {}, {}
+    try:                                                           # 百分比的分母是冻结参考容量：必须是有限正数，并且就是基准方案自己的容量
+        f0, p0 = float(frozen_reference_mw), float(reference_plan["dc_mw"])
+    except (KeyError, TypeError, ValueError):
+        raise SystemExit("冻结参考容量或基准方案里的数据中心功率缺失或不是数，停止")
+    if not (np.isfinite(f0) and np.isfinite(p0) and f0 > 0 and abs(f0 - p0) <= 1e-9):
+        raise SystemExit("冻结参考容量不是有限正数，或与基准方案里的数据中心功率不一致，停止")
     base_dual = DualVerifier(task_dir)
     if base_dual.verify(reference_plan)["status"] != "feasible":
         raise SystemExit("基准方案在主实验规则下没有通过合并判定，停止")
@@ -133,9 +151,11 @@ def sensitivity(task_dir, reference_plan, frozen_reference_mw, work_dir, workers
         """把在较紧规则下找到的方案拿到较松的规则下复核；合规就纳入候选。不合规不应出现，出现了记为问题。"""
         for c in solved[plan_src]["candidates"] if plan_src else [dict(dc_mw=float(reference_plan["dc_mw"]), plan=reference_plan, source="S0")]:
             dual = base_dual if into is None else duals[into]
-            if dual.verify(c["plan"])["status"] == "feasible":
+            ok = dual.verify(c["plan"])["status"] == "feasible"
+            c.setdefault("rechecked", []).append(dict(under=into or "基准规则", feasible=ok))        # 跨规则复核的结果随候选方案一起保存
+            if ok:
                 if into is not None:
-                    solved[into]["candidates"].append(dict(c, source=f"{c['source']}（来自 {plan_src or 'S0'}，复核后保留）"))
+                    solved[into]["candidates"].append(dict(c, source=f"{c['source']}（来自 {plan_src or 'S0'}，复核后保留）", rechecked=[]))
             else:
                 problems.append(f"{what}：复核不合规（方案来自 {plan_src or 'S0'} 的 {c['source']}）。这不应出现，先查程序。")
     carry(None, "S4_qmin_0", "基准方案在 S4 规则下")                      # S4 直接保留基准方案
@@ -147,12 +167,23 @@ def sensitivity(task_dir, reference_plan, frozen_reference_mw, work_dir, workers
         cs = solved[name]["candidates"]
         best = max(cs, key=lambda c: c["dc_mw"]) if cs else None
         own = [r["dc_mw"] for r in solved[name]["runs"] if r.get("dual_status") == "feasible"]
-        row = dict(label=LABEL[name], found=best is not None, runs=solved[name]["runs"],
-                   wording="没有找到合规方案（不是不可行的证明）" if best is None else f"最佳已知可行容量为 {best['dc_mw']:.4f} MW")
+        n_err = sum(1 for r in solved[name]["runs"] if r.get("error"))
+        # 三种情况分开：找到了；求解正常但没有找到；五次求解全部出错（程序或环境异常，不能说成"没有找到"）
+        state = "found" if best is not None else "solver_error" if n_err == len(STARTS) else "not_found"
+        row = dict(label=LABEL[name], found=best is not None, state=state, n_solver_errors=n_err, runs=solved[name]["runs"], candidates=cs,
+                   units_changed=json.loads((dirs[name] / "variant_change.json").read_text(encoding="utf-8"))["units_changed"],
+                   wording=dict(not_found="没有找到合规方案（不是不可行的证明）", solver_error="五次求解全部出错：计算异常，结果待核查（不是没有找到合规方案）",
+                                found="")[state] or f"最佳已知可行容量为 {best['dc_mw']:.4f} MW")
+        if state == "solver_error":
+            problems.append(f"{LABEL[name]}：五次求解全部出错，属于计算异常，先查程序和环境")
+        elif n_err:
+            notes.append(f"{LABEL[name]}：{n_err} 次求解出错，其余正常；出错的各次见 runs")
+        if best is not None and not any(r.get("converged") and r.get("dual_status") == "feasible" for r in solved[name]["runs"]):
+            notes.append(f"{LABEL[name]}：没有一次求解达到重启的停止条件，报告值只是已确认合规的方案里最高的，不能说成稳定收敛的结果")
         if best is not None:
             b = binding(dirs[name], duals[name], best["plan"])
             row.update(dc_mw=best["dc_mw"], change_rel=best["dc_mw"] / frozen_reference_mw - 1, plan=best["plan"], source=best["source"],
-                       binding_kinds=b["kinds"], min_margin=b["margin"], where=b["where"], by_kind_a=b["by_kind_a"], by_kind_b=b["by_kind_b"], dual=b["dual"],
+                       binding_kinds=b["kinds"], over_nominal_kinds=b["over_nominal_kinds"], min_margin=b["margin"], where=b["where"], by_kind_a=b["by_kind_a"], by_kind_b=b["by_kind_b"], dual=b["dual"],
                        solver_best_mw=max(own) if own else None)
         out[name] = row
     f = frozen_reference_mw
@@ -168,5 +199,9 @@ def sensitivity(task_dir, reference_plan, frozen_reference_mw, work_dir, workers
     for name in ("S2_emerg_1.1", "S2_emerg_1.0", "S3_vcont_0.92_1.05"):
         if out[name]["found"] and out[name]["dc_mw"] > f + TOL:
             notes.append(f"{LABEL[name]}：约束收紧后找到的方案容量高于冻结参考值，记为\"最佳已知可行解高于冻结参考值\"；不修改冻结参考值和判分")
-            better.append(dict(case=name, dc_mw=out[name]["dc_mw"], plan=out[name]["plan"]))
+            seen = {json.dumps(b["plan"], sort_keys=True) for b in better}
+            for c in sorted(solved[name]["candidates"], key=lambda c: -c["dc_mw"]):      # 高于冻结参考值的候选全部留下，不只留最高的一个：
+                if c["dc_mw"] > f + TOL and json.dumps(c["plan"], sort_keys=True) not in seen:   # 汇总时逐个按名义约束确认，最高的没通过时较小的仍可能通过
+                    seen.add(json.dumps(c["plan"], sort_keys=True))
+                    better.append(dict(case=name, dc_mw=c["dc_mw"], plan=c["plan"], source=c["source"]))
     return dict(frozen_reference_mw=float(f), cases=out, problems=problems, notes=notes, better_than_frozen=better, ok=not problems)

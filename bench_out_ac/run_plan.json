@@ -1,0 +1,270 @@
+{
+ "tiers": {
+  "main": {
+   "max_turns": 30,
+   "max_tokens": 1500000
+  },
+  "supp": {
+   "max_turns": 60,
+   "max_tokens": 3000000
+  }
+ },
+ "exec_timeout": 600,
+ "public": [
+  "AC11",
+  "AC13",
+  "AC14",
+  "AC15",
+  "AC16",
+  "AC17"
+ ],
+ "holdout": [
+  "AC51",
+  "AC53",
+  "AC54",
+  "AC55",
+  "AC56",
+  "AC57"
+ ],
+ "supplementary": [
+  "AC11",
+  "AC13",
+  "AC14",
+  "AC16"
+ ],
+ "per_model": [
+  {
+   "tier": "main",
+   "task": "AC11",
+   "public": true,
+   "rep": 1
+  },
+  {
+   "tier": "main",
+   "task": "AC13",
+   "public": true,
+   "rep": 1
+  },
+  {
+   "tier": "main",
+   "task": "AC14",
+   "public": true,
+   "rep": 1
+  },
+  {
+   "tier": "main",
+   "task": "AC15",
+   "public": true,
+   "rep": 1
+  },
+  {
+   "tier": "main",
+   "task": "AC16",
+   "public": true,
+   "rep": 1
+  },
+  {
+   "tier": "main",
+   "task": "AC17",
+   "public": true,
+   "rep": 1
+  },
+  {
+   "tier": "main",
+   "task": "AC51",
+   "public": false,
+   "rep": 1
+  },
+  {
+   "tier": "main",
+   "task": "AC53",
+   "public": false,
+   "rep": 1
+  },
+  {
+   "tier": "main",
+   "task": "AC54",
+   "public": false,
+   "rep": 1
+  },
+  {
+   "tier": "main",
+   "task": "AC55",
+   "public": false,
+   "rep": 1
+  },
+  {
+   "tier": "main",
+   "task": "AC56",
+   "public": false,
+   "rep": 1
+  },
+  {
+   "tier": "main",
+   "task": "AC57",
+   "public": false,
+   "rep": 1
+  },
+  {
+   "tier": "main",
+   "task": "AC11",
+   "public": true,
+   "rep": 2
+  },
+  {
+   "tier": "main",
+   "task": "AC13",
+   "public": true,
+   "rep": 2
+  },
+  {
+   "tier": "main",
+   "task": "AC14",
+   "public": true,
+   "rep": 2
+  },
+  {
+   "tier": "main",
+   "task": "AC15",
+   "public": true,
+   "rep": 2
+  },
+  {
+   "tier": "main",
+   "task": "AC16",
+   "public": true,
+   "rep": 2
+  },
+  {
+   "tier": "main",
+   "task": "AC17",
+   "public": true,
+   "rep": 2
+  },
+  {
+   "tier": "main",
+   "task": "AC51",
+   "public": false,
+   "rep": 2
+  },
+  {
+   "tier": "main",
+   "task": "AC53",
+   "public": false,
+   "rep": 2
+  },
+  {
+   "tier": "main",
+   "task": "AC54",
+   "public": false,
+   "rep": 2
+  },
+  {
+   "tier": "main",
+   "task": "AC55",
+   "public": false,
+   "rep": 2
+  },
+  {
+   "tier": "main",
+   "task": "AC56",
+   "public": false,
+   "rep": 2
+  },
+  {
+   "tier": "main",
+   "task": "AC57",
+   "public": false,
+   "rep": 2
+  },
+  {
+   "tier": "main",
+   "task": "AC11",
+   "public": true,
+   "rep": 3
+  },
+  {
+   "tier": "main",
+   "task": "AC13",
+   "public": true,
+   "rep": 3
+  },
+  {
+   "tier": "main",
+   "task": "AC14",
+   "public": true,
+   "rep": 3
+  },
+  {
+   "tier": "main",
+   "task": "AC15",
+   "public": true,
+   "rep": 3
+  },
+  {
+   "tier": "main",
+   "task": "AC16",
+   "public": true,
+   "rep": 3
+  },
+  {
+   "tier": "main",
+   "task": "AC17",
+   "public": true,
+   "rep": 3
+  },
+  {
+   "tier": "supp",
+   "task": "AC11",
+   "public": true,
+   "rep": 1
+  },
+  {
+   "tier": "supp",
+   "task": "AC13",
+   "public": true,
+   "rep": 1
+  },
+  {
+   "tier": "supp",
+   "task": "AC14",
+   "public": true,
+   "rep": 1
+  },
+  {
+   "tier": "supp",
+   "task": "AC16",
+   "public": true,
+   "rep": 1
+  },
+  {
+   "tier": "supp",
+   "task": "AC11",
+   "public": true,
+   "rep": 2
+  },
+  {
+   "tier": "supp",
+   "task": "AC13",
+   "public": true,
+   "rep": 2
+  },
+  {
+   "tier": "supp",
+   "task": "AC14",
+   "public": true,
+   "rep": 2
+  },
+  {
+   "tier": "supp",
+   "task": "AC16",
+   "public": true,
+   "rep": 2
+  }
+ ],
+ "models": [
+  "deepseek-flash",
+  "deepseek-v4-pro",
+  "qwen-max"
+ ]
+}

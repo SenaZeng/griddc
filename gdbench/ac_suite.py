@@ -132,7 +132,13 @@ def write_key(path, task_dir, reference: dict, category: str, public: bool, phys
 def update_best_known(key: dict, dc_mw: float, plan: dict, source: str, method: str = "supplement", trace: dict = None) -> bool:
     """并列报告用的"最佳已知可行解"只能由更高的方案刷新，并记下每一次刷新的来源。口径固定为：满足名义约束，且经两套校验器合并判定为合规
     （调用的一方负责先确认这两点）。冻结参考容量（reference_frozen）和题目文件的哈希永远不在这里改动。返回是否刷新了。"""
-    if abs(float(plan.get("dc_mw", float("nan"))) - float(dc_mw)) > 1e-9:
+    try:                                                                  # 两个容量都必须是有限数；缺失或 NaN 时下面的比较恒为假，会被放过（评审指出）
+        mine, theirs = float(dc_mw), float(plan["dc_mw"])
+    except (KeyError, TypeError, ValueError):
+        raise SystemExit("登记的容量或方案里的数据中心功率缺失或不是数，拒绝写入")
+    if not (np.isfinite(mine) and np.isfinite(theirs)):
+        raise SystemExit("登记的容量或方案里的数据中心功率不是有限数，拒绝写入")
+    if abs(theirs - mine) > 1e-9:
         raise SystemExit(f"登记的容量 {dc_mw} 与方案里的数据中心功率 {plan.get('dc_mw')} 不一致，拒绝写入")
     cur = float((key.get("reference_best_known") or key["reference_frozen"])["dc_mw"])
     cur = max(cur, float(key["reference_frozen"]["dc_mw"]))

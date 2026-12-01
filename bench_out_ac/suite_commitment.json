@@ -1,0 +1,50 @@
+{
+ "public": {
+  "AC11": {
+   "generators_ac.csv": "a750d50f49fdcd02dcfa728686ba0af0c55c83ead60b79c00d265188566f1fbb",
+   "limits_ac.csv": "4201fdf3e9b502d43b81cdc30939eec0ccb49b1399431c8f630c98c2cb02470d",
+   "network.json": "df5337e07282bb6b35fe0c10f155445ca6cd20ff4e77c04ff464fb6865fc5fba",
+   "prompt.md": "dfb5b8ca1bda979246d695f3c6c4443259b8ac1e96cf75f4680184ea6a078ebc",
+   "task_ac.json": "e431739ead29efe57aae19b0e7a76e7505824d03186f0e8ed6c747329c56af26"
+  },
+  "AC13": {
+   "generators_ac.csv": "a750d50f49fdcd02dcfa728686ba0af0c55c83ead60b79c00d265188566f1fbb",
+   "limits_ac.csv": "4201fdf3e9b502d43b81cdc30939eec0ccb49b1399431c8f630c98c2cb02470d",
+   "network.json": "df5337e07282bb6b35fe0c10f155445ca6cd20ff4e77c04ff464fb6865fc5fba",
+   "prompt.md": "d5a87038018220452a4fc44a3f9cef2051bf42838b6eaae17f79e26b5e8a2839",
+   "task_ac.json": "f1b1db4d577148a2da3fdadea1e2ce64835c7bc9e4a0683c3ba0a6b43dca3d2c"
+  },
+  "AC14": {
+   "generators_ac.csv": "a750d50f49fdcd02dcfa728686ba0af0c55c83ead60b79c00d265188566f1fbb",
+   "limits_ac.csv": "4201fdf3e9b502d43b81cdc30939eec0ccb49b1399431c8f630c98c2cb02470d",
+   "network.json": "df5337e07282bb6b35fe0c10f155445ca6cd20ff4e77c04ff464fb6865fc5fba",
+   "prompt.md": "dcf5f27990079faa0230bdc5915d6a68a87dd3bbdff4fe933fbac07ce0356c0e",
+   "task_ac.json": "53ff777da044c0a03a7c13c83865775976e4c8ade5a2fd7f32132b831307bacb"
+  },
+  "AC15": {
+   "generators_ac.csv": "a750d50f49fdcd02dcfa728686ba0af0c55c83ead60b79c00d265188566f1fbb",
+   "limits_ac.csv": "4201fdf3e9b502d43b81cdc30939eec0ccb49b1399431c8f630c98c2cb02470d",
+   "network.json": "f35d44c48daa10b7b84c41668b46448c8bf327fd61902ffccd91840809efc68a",
+   "prompt.md": "9c17e6dbeebb436dc545ee351e92b3ae20e2c289b68324d34f8a0e546e4a2871",
+   "task_ac.json": "505bd6d43211f8faea5b8e079cba9be0eaed71781ecef0a0fa0b993c05291aee"
+  },
+  "AC16": {
+   "generators_ac.csv": "a750d50f49fdcd02dcfa728686ba0af0c55c83ead60b79c00d265188566f1fbb",
+   "limits_ac.csv": "4201fdf3e9b502d43b81cdc30939eec0ccb49b1399431c8f630c98c2cb02470d",
+   "network.json": "1a902b7ed27711fe56f0672c2042615713c0b6c4616e9a2b90a11b7d01ca111d",
+   "prompt.md": "c789bb3a0f6d2a8ca24dd075fe7b3d0912b1fb6cc879d24b66ae3518b4b99052",
+   "task_ac.json": "1a9dbeef93785ee91fc2b03b38706c41676b9c19fa3575affa5e8aaa73b5ba4a"
+  },
+  "AC17": {
+   "generators_ac.csv": "a750d50f49fdcd02dcfa728686ba0af0c55c83ead60b79c00d265188566f1fbb",
+   "limits_ac.csv": "4201fdf3e9b502d43b81cdc30939eec0ccb49b1399431c8f630c98c2cb02470d",
+   "network.json": "df5337e07282bb6b35fe0c10f155445ca6cd20ff4e77c04ff464fb6865fc5fba",
+   "prompt.md": "7b281e53c868841d90ce8cf317049ce7a8173b029679fd0379e366f1bff8bcd9",
+   "task_ac.json": "38f19995cb7972ee4573f4bc09d3da4c2623ffaa300e0e9fb308b58757803ea1"
+  }
+ },
+ "holdout_commitment": "2359b1c0a51f18b035f1c14ae933aaec21a6dea0fb852ab6a7996cb9c11ae6b7",
+ "n_holdout": 6,
+ "public_reference_commitment": "9c0198466771b80d7de4cb506d4afb9c02b9cbe1a8e14f233e0595f8504aa44d",
+ "n_public": 6
+}

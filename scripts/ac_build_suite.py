@@ -142,19 +142,35 @@ def cmd_holdout(a):
     print(f"{tid}：取第 {k + 1} 个候选种子。题目、key、隔离副本都在不公开目录里。")
 
 
+def frozen_entry(key: dict) -> dict:
+    """一道题在冻结记录里的条目：题目文件的哈希、冻结参考方案的哈希、通过门槛、题面规则的哈希。不含任何可还原出方案或容量的内容。"""
+    sha = lambda x: hashlib.sha256(json.dumps(x, sort_keys=True).encode()).hexdigest()
+    return dict(task_id=key["task_id"], files=key["hashes"], reference_sha256=sha(key["reference_frozen"]), pass_ratio=key["pass_ratio"], rules_sha256=sha(key["rules"]))
+
+
+def compute_commitment(priv: Path, salt: str, root: Path = None):
+    """由现在磁盘上的 key 重新算出冻结记录。commit 子命令用它生成文件，启动检查用它与已提交的文件比对。
+    返回 (可以公开的冻结记录, 公开题条目, 保留题条目)。保留题只以"条目清单加不公开随机串"的哈希出现；
+    公开题的冻结参考方案和通过门槛也以同样的方式绑定（参考方案在试验完成之前不公开，所以也不能明文出现）。"""
+    root = root or ROOT
+    pub = json.loads((root / "bench_out_ac" / "suite_public.json").read_text(encoding="utf-8"))
+    pl = [frozen_entry(json.loads((root / "bench_out_ac" / "keys" / f"{x['task_id']}.json").read_text(encoding="utf-8"))) for x in pub]
+    hl = [frozen_entry(json.loads(kf.read_text(encoding="utf-8"))) for kf in sorted((priv / "keys").glob("AC5*.json"))]
+    c = S.commitment({x["task_id"]: x["files"] for x in pub}, hl, salt)
+    canon = json.dumps(sorted(pl, key=lambda x: x["task_id"]), sort_keys=True, ensure_ascii=False)
+    c["public_reference_commitment"] = hashlib.sha256((salt + "|" + canon).encode()).hexdigest()
+    c["n_public"] = len(pl)
+    return c, pl, hl
+
+
 def cmd_commit(a):
     priv, salt = private_dir(), secret("commit_salt")
-    pub = json.loads((ROOT / "bench_out_ac" / "suite_public.json").read_text(encoding="utf-8"))
-    hl = []
-    for kf in sorted((priv / "keys").glob("AC5*.json")):
-        key = json.loads(kf.read_text(encoding="utf-8"))
-        ref = hashlib.sha256(json.dumps(key["reference_frozen"], sort_keys=True).encode()).hexdigest()
-        hl.append(dict(task_id=key["task_id"], files=key["hashes"], reference_sha256=ref))
+    c, pl, hl = compute_commitment(priv, salt)
     (priv / "holdout_list.json").write_text(json.dumps(hl, ensure_ascii=False, indent=1), encoding="utf-8")       # 日后出示它和随机串即可验证
-    c = S.commitment({x["task_id"]: x["files"] for x in pub}, hl, salt)
+    (priv / "public_list.json").write_text(json.dumps(pl, ensure_ascii=False, indent=1), encoding="utf-8")
     out = ROOT / "bench_out_ac" / "suite_commitment.json"
     out.write_text(json.dumps(c, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"公开题 {len(pub)} 道、保留题 {c['n_holdout']} 道。可以提交到仓库的文件：{out.relative_to(ROOT)}（不含保留题的任何数据）。")
+    print(f"公开题 {c['n_public']} 道、保留题 {c['n_holdout']} 道。可以提交到仓库的文件：{out.relative_to(ROOT)}（不含保留题的任何数据，也不含任何参考方案）。")
 
 
 def main():

@@ -1,0 +1,23 @@
+[
+ {
+  "label": "deepseek-flash",
+  "model": "deepseek-flash",
+  "base_url": "https://api.deepseek.com",
+  "extra": null,
+  "key_env": ""
+ },
+ {
+  "label": "deepseek-v4-pro",
+  "model": "deepseek-v4-pro",
+  "base_url": "https://api.deepseek.com",
+  "extra": null,
+  "key_env": ""
+ },
+ {
+  "label": "qwen-max",
+  "model": "qwen4-max",
+  "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+  "extra": null,
+  "key_env": ""
+ }
+]

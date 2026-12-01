@@ -12,6 +12,13 @@
 
 量纲：决策量里既有 MW 又有标幺电压，直接求欧氏距离没有意义。这里每个量除以它自己的取值范围
 （机组有功除以上下限之差，电压设定除以 0.10，数据中心功率除以给定的参考容量）。这是一种约定，换一种约定数值会变。
+
+mw_only=True（文档 15 的 2026-12-01 登记，并列报告的候选）：只在有功量上量距离，单位 MW，不做归一化。
+  读过原文的六篇静态安全距离文献（陈思捷等、肖峻等）的空间都是单一量纲（MW 或 MVA），都不涉及混合量纲的归一化（别的文献里是否有类似做法没有查）；
+  这个口径与陈思捷等（2015）"消除越限所需的发电调整量"可以直接对照。
+  restore  目标是数据中心功率和各机组有功的调整量的欧氏范数（MW）；电压设定值可以自由调整，不计入距离，另报它动了多少。
+  radius   各约束线性化后，只沿有功方向（电压设定值不动）到最近超平面的距离（MW）。对有功不敏感的约束不参加比较。
+  平衡机的有功不是决策量，它随方案变化的部分不计入距离，这一点与原文（全部发电机出力都是坐标）不同。
 """
 import numpy as np
 from scipy.optimize import minimize
@@ -25,8 +32,8 @@ def ranges(F: FastAC, dc_ref: float) -> np.ndarray:
     return np.where(r > 0, r, 1.0)
 
 
-def radius(F: FastAC, x, dc_ref: float) -> dict:
-    """一阶安全半径。返回最小值、对应的约束和情形，以及每个情形各自的最小值。"""
+def radius(F: FastAC, x, dc_ref: float, mw_only: bool = False) -> dict:
+    """一阶安全半径。返回最小值、对应的约束和情形，以及每个情形各自的最小值。mw_only：只沿有功方向，单位 MW。"""
     m, rg, lab = F.m, ranges(F, dc_ref), None
     names = [f"V@bus_{b}" for b in F.bus_order] + [f"Sf@{t}_{i}" for t, i in m.branches] + [f"St@{t}_{i}" for t, i in m.branches] + \
             [f"Q@gen_{i}" for i in range(m.ng)] + ["Q@ext_grid_0", "P@ext_grid_0"]
@@ -39,7 +46,7 @@ def radius(F: FastAC, x, dc_ref: float) -> dict:
             continue
         y, J = r
         lo, hi = F.bounds(o)
-        gn = np.linalg.norm(J * rg[None, :], axis=1)
+        gn = np.linalg.norm(J[:, :1 + m.ng], axis=1) if mw_only else np.linalg.norm(J * rg[None, :], axis=1)
         d = np.full(len(y), np.inf)
         for slack, ok in ((hi - y, hi < 1e4), (y - lo, lo > -1e4)):
             cand = np.where(ok & (gn > 1e-12), slack / np.maximum(gn, 1e-12), np.inf)
@@ -54,7 +61,7 @@ def radius(F: FastAC, x, dc_ref: float) -> dict:
     return dict(radius=best[0] if not failed else float("-inf"), where=best[1], state=best[2], per_state=per_state, not_converged=failed)
 
 
-def restore(F: FastAC, x0, x_feasible, dc_ref: float, fix_dc: bool = False, maxiter: int = 400) -> dict:
+def restore(F: FastAC, x0, x_feasible, dc_ref: float, fix_dc: bool = False, maxiter: int = 400, mw_only: bool = False) -> dict:
     """域外方案回到域内的最小调整（局部解）。x_feasible 是一份已知合规的方案，用作出发点。
     fix_dc=True 时不许改数据中心功率（只调机组和电压）；这在所报功率超过可接入容量时无解。"""
     m, rg = F.m, ranges(F, dc_ref)
@@ -63,6 +70,11 @@ def restore(F: FastAC, x0, x_feasible, dc_ref: float, fix_dc: bool = False, maxi
     if fix_dc:
         lb[0] = ub[0] = x0[0]
     z0, zl, zu = x0 / rg, lb / rg, ub / rg
+    nmw = 1 + m.ng
+    # 目标里各坐标的权重。默认是归一化之后等权；mw_only 时有功量按 MW 计（权重为取值范围的平方，抵消归一化），
+    # 电压设定值只留一个很小的权重，使问题有唯一解；它不计入报告的距离
+    # （目标整体除以最大取值范围的平方，只为数值上好解，不改变最优解）
+    w = np.r_[(rg[:nmw] / rg[:nmw].max()) ** 2, np.full(len(rg) - nmw, 1e-4)] if mw_only else np.ones(len(rg))
     cache = {}
 
     def gj(z):
@@ -78,13 +90,14 @@ def restore(F: FastAC, x0, x_feasible, dc_ref: float, fix_dc: bool = False, maxi
         if gmin < -1e-6:
             return dict(found=False, reason="该功率下没有找到合规方案")
         start = np.clip(xs / rg, zl, zu)
-    res = minimize(lambda z: 0.5 * float((z - z0) @ (z - z0)), start, jac=lambda z: z - z0, bounds=list(zip(zl, zu)), method="SLSQP",
+    res = minimize(lambda z: 0.5 * float((w * (z - z0)) @ (z - z0)), start, jac=lambda z: w * (z - z0), bounds=list(zip(zl, zu)), method="SLSQP",
                    constraints=[dict(type="ineq", fun=lambda z: gj(z)[0], jac=lambda z: gj(z)[1])], options=dict(maxiter=maxiter, ftol=1e-12))
     z = np.clip(res.x, zl, zu)
     gmin = float(gj(z)[0].min())
     x = z * rg
     dx = x - x0
     ng = m.ng
-    return dict(found=gmin >= -1e-6, distance=float(np.linalg.norm(z - z0)), self_check_min_margin=gmin, x=x,
+    dist = float(np.linalg.norm(dx[:nmw])) if mw_only else float(np.linalg.norm(z - z0))
+    return dict(found=gmin >= -1e-6, distance=dist, unit="MW" if mw_only else "normalized", self_check_min_margin=gmin, x=x,
                 d_dc_mw=float(dx[0]), sum_abs_dp_mw=float(np.abs(dx[1:1 + ng]).sum()), max_abs_dv_pu=float(np.abs(dx[1 + ng:]).max()),
                 n_gen_moved=int((np.abs(dx[1:1 + ng]) > 0.5).sum()), n_v_moved=int((np.abs(dx[1 + ng:]) > 5e-4).sum()))

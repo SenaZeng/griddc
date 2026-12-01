@@ -8,6 +8,8 @@
 确认属于接口或基础设施故障的运行（模型接口调用失败、接口返回不成形、代码执行环境失败）不计入，单独列出。
 运行框架自身出错而结束的运行不属于这一类：照常判分、计入分母，另外标出供人工查看。
 快照或最终答案与运行时记下的哈希对不上的运行不判分，列出后以非零状态退出。
+不是一份完整结束记录的（meta.json 不完整，或运行驱动记下的返回码不是 0），以及人工登记为基础设施故障而留存的，都不判分、不计入有效运行，单独列出
+（文档 25 第 12、14 节；完整性的判据与运行驱动 scripts/ac_run_suite.py 相同）。
 
 用法：python -m gdbench.score_runs_ac2 --runs runs_ac2 --keys bench_out_ac2/keys --tasks bench_out_ac2/tasks
 输出：各运行目录的 grade2.json；<runs>/results_ac2.csv；屏幕上按模型的七类计数。CSV 里有参考容量之比，不要提交到仓库。
@@ -119,6 +121,32 @@ def snapshot_analysis(meta, data, task_dir, key, final):
 
 
 INFRA = ("api", "api_response", "exec_infra")       # 这几种出错来源属于接口或基础设施故障，按文档 13 不计入、原样保留、重跑一次
+STOP_REASONS = ("submitted", "max_turns", "token_budget", "error")
+META_KEYS = ("task", "label", "rep", "model", "protocol", "max_turns", "max_tokens", "turns", "started", "wall_seconds", "stop_reason")
+
+
+def record_problem(run_dir: Path):
+    """是不是一份完整的结束记录。完整返回 (None, meta)，否则返回 (原因, None)。判据与运行驱动相同。"""
+    try:
+        m = json.loads((run_dir / "meta.json").read_text(encoding="utf-8"))
+    except Exception:
+        return "meta.json 读不出来", None
+    if not isinstance(m, dict):
+        return "meta.json 不是一份记录", None
+    missing = [k for k in META_KEYS if m.get(k) is None]
+    if missing:
+        return f"meta.json 缺少 {missing}", None
+    if m["stop_reason"] not in STOP_REASONS or (m["stop_reason"] == "error" and not m.get("error_kind")):
+        return "结束方式不是运行框架会写下的", None
+    for ef in (run_dir.with_name(f".exit_{run_dir.name}.json"), run_dir / "driver_exit.json"):
+        if ef.is_file():
+            try:
+                rc = json.loads(ef.read_text(encoding="utf-8")).get("returncode")
+            except Exception:
+                return "返回码记录读不出来", None
+            if rc != 0:
+                return f"运行框架的返回码是 {rc}", None
+    return None, m
 
 
 def score_one(run_dir: Path, keys: Path, tasks: Path) -> dict:
@@ -153,9 +181,17 @@ def main():
     ap.add_argument("--tasks", required=True)
     a = ap.parse_args()
     metas = sorted(Path(a.runs).glob("*/*/*/meta.json"))
-    infra, rows, broken, harness = [], [], [], []
+    infra, rows, broken, harness, incomplete = [], [], [], [], []
     for mf in metas:
-        meta = json.loads(mf.read_text(encoding="utf-8"))
+        d = mf.parent
+        where = (d.parent.parent.name, d.parent.name, d.name)          # 模型、题号、记录目录名（取自路径，记录本身可能不完整）
+        if (d / "resolution.json").is_file():                           # 人工登记为基础设施故障而留存的记录
+            infra.append(where + ("人工登记", "见该目录下的 resolution.json"))
+            continue
+        why, meta = record_problem(d)
+        if why:
+            incomplete.append(where + (why,))
+            continue
         who = (meta.get("label"), meta.get("task"), meta.get("rep"))
         if meta.get("stop_reason") == "error" and meta.get("error_kind") in INFRA:
             infra.append(who + (meta.get("error_kind"), str(meta.get("error"))[:120]))
@@ -185,6 +221,10 @@ def main():
     if harness:
         print(f"\n以出错结束、原因待核实的运行：{len(harness)} 次。暂按最终答案判分并计入上表；逐个查明原因之前，上表不是正式结果（处理原则见文档 20 第 8 节）：")
         for x in harness:
+            print("  ", x)
+    if incomplete:
+        print(f"\n不是完整的结束记录，没有判分，不计入有效运行：{len(incomplete)} 次（原样保留；处理办法见文档 25 第 12、14 节）：")
+        for x in incomplete:
             print("  ", x)
     if broken:
         print(f"\n记录不完整或被改动，没有判分：{len(broken)} 次。须先查清：")

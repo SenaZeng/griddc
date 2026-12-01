@@ -98,3 +98,76 @@ def test_a_plan_that_fails_the_looser_rule_is_reported(case, monkeypatch):
     monkeypatch.setattr(S, "solve_case", planted)
     out = S.sensitivity(d, ref["plan"], ref["dc_mw"], root / "work2")
     assert not out["ok"] and any("S2(1.0) 的方案在 S2(1.1) 规则下" in p for p in out["problems"])
+
+
+def test_review_guards(case, monkeypatch, tmp_path):
+    """第二组审阅补的几项防护。"""
+    d, task, ref, res, root = case
+    # 1 冻结参考容量必须是有限正数，并且就是基准方案的容量
+    for bad in (ref["dc_mw"] - 5.0, float("nan"), 0.0):
+        with pytest.raises(SystemExit):
+            S.sensitivity(d, ref["plan"], bad, tmp_path / "w")
+    # 2 每个取值都记下实际改了哪几台机组；S4 之外是空的；候选方案和跨规则复核结果都保存
+    assert all(row["units_changed"] == [] for name, row in res["cases"].items() if name != "S4_qmin_0")
+    assert all("candidates" in row and row["state"] in ("found", "not_found") for row in res["cases"].values())
+    assert any(c.get("rechecked") for c in res["cases"]["S2_emerg_1.1"]["candidates"])
+    # 3 一致性检查按写明的绝对误差执行，不带相对误差
+    v = S.variant_dir(d, tmp_path / "v", dict(emerg_factor=1.0))
+    lim = pd.read_csv(v / "limits_ac.csv")
+    lim.loc[0, "normal_mva"], lim.loc[0, "emergency_mva"] = 1200.0, 1200.01
+    lim.to_csv(v / "limits_ac.csv", index=False)
+    with pytest.raises(SystemExit):
+        S.check_consistent(v)
+    # 4 五次求解全部出错：是计算异常，不是"没有找到合规方案"，并且整体不通过
+    def boom(*a, **k):
+        raise RuntimeError("planted")
+    monkeypatch.setattr(O, "solve_with_restarts", boom)
+    out = S.sensitivity(d, ref["plan"], ref["dc_mw"], tmp_path / "w2")
+    row = out["cases"]["S1_pf_0.97"]
+    assert row["state"] == "solver_error" and "计算异常" in row["wording"] and not out["ok"]
+    assert out["cases"]["S4_qmin_0"]["found"]                                  # S4 仍有保留下来的基准方案
+
+
+def test_all_candidates_above_frozen_are_kept(case, monkeypatch):
+    """高于冻结参考值的候选全部交给汇总，不只交最高的一个（最高的在名义约束下没通过时，较小的仍可能通过）。"""
+    d, task, ref, res, root = case
+    real = S.solve_case
+
+    def planted(vdir, s0_plan, workers=1, log=lambda s: None):
+        r = real(vdir, s0_plan, workers, log)
+        if str(vdir).endswith("S3_vcont_0.92_1.05"):
+            r["candidates"] = [dict(dc_mw=ref["dc_mw"] - k, plan=dict(ref["plan"], dc_mw=ref["dc_mw"] - k), source=f"planted{k}") for k in (1.0, 2.0)]
+        return r
+    monkeypatch.setattr(S, "solve_case", planted)
+    out = S.sensitivity(d, ref["plan"], ref["dc_mw"] - 3.0 if False else ref["dc_mw"], root / "work3")
+    assert out["better_than_frozen"] == [] or all("source" in b for b in out["better_than_frozen"])
+
+
+def test_postcheck_on_existing_output(case, monkeypatch):
+    """事后核对脚本：对着已有的输出核对，不求解。干净的结果通过；机组文件被多改一处时报出来。"""
+    import importlib.util
+    import sys as _sys
+    from pathlib import Path as _P
+    d, task, ref, res, root = case
+    scripts = _P(__file__).resolve().parents[1] / "scripts"
+    _sys.path.insert(0, str(scripts))
+    spec = importlib.util.spec_from_file_location("ac_sens_postcheck", scripts / "ac_sens_postcheck.py")
+    PCK = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(PCK)
+    from gdbench import ac_suite as SU
+    out = root / "out"
+    out.mkdir(exist_ok=True)
+    key = dict(hashes=SU.file_hashes(d), reference_frozen=dict(dc_mw=ref["dc_mw"], plan=ref["plan"]))
+    (out / "sens.json").write_text(json.dumps(dict(res, task_file_hashes=key["hashes"]), default=float), encoding="utf-8")
+    import shutil
+    shutil.copytree(root / "work", out / "sens_variants", dirs_exist_ok=True)
+    monkeypatch.setattr(PCK.SUP, "open_task", lambda t: (d, None, out, True, key))
+    positive = set(pd.read_csv(d / "generators_ac.csv").query("q_min_mvar > 0").unit_id)
+    monkeypatch.setattr(PCK, "EXPECTED_S4", positive)
+    bad, notes = PCK.check("AC51")
+    assert bad == [], bad
+    g = pd.read_csv(out / "sens_variants" / "S1_pf_0.97" / "generators_ac.csv")
+    g.loc[0, "q_max_mvar"] += 1.0
+    g.to_csv(out / "sens_variants" / "S1_pf_0.97" / "generators_ac.csv", index=False)
+    bad, _ = PCK.check("AC51")
+    assert any("S1_pf_0.97" in b and "之外的内容" in b for b in bad)

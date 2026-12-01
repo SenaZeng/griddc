@@ -177,3 +177,19 @@ def test_build_suite_end_to_end_with_stubbed_solver(tmp_path, monkeypatch, capsy
     monkeypatch.setenv("GRIDDC_PRIVATE", str(root / "inside"))                  # 不公开目录不允许放在仓库里
     with pytest.raises(SystemExit, match="不能放在仓库里"):
         BS.private_dir()
+
+
+def test_best_known_rejects_missing_or_nonfinite_capacity():
+    """评审的反例：方案里没有 dc_mw，或者是 NaN，原先的一致性比较恒为假，会被放过。"""
+    import copy
+    import pytest
+    key = dict(reference_frozen=dict(dc_mw=100.0, plan=dict(dc_mw=100.0)))
+    for dc, plan in ((120.0, {}), (float("nan"), dict(dc_mw=float("nan"))), (120.0, dict(dc_mw=float("nan"))), (float("inf"), dict(dc_mw=float("inf"))),
+                     (120.0, dict(dc_mw=None)), (120.0, dict(dc_mw=121.0))):
+        before = copy.deepcopy(key)
+        with pytest.raises(SystemExit):
+            S.update_best_known(key, dc, plan, "test")
+        assert key == before
+    assert S.update_best_known(key, 120.0, dict(dc_mw=120.0), "test") and key["reference_best_known"]["dc_mw"] == 120.0
+    assert key["reference_frozen"]["dc_mw"] == 100.0
+
