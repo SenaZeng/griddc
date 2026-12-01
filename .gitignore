@@ -19,3 +19,7 @@ runs*/
 sandbox_*/
 
 results/ac_*/
+
+.ipynb_checkpoints/
+notebooks/data/ladder_*.json
+notebooks/fonts/
