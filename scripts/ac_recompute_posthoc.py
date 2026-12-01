@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ac_recompute_collect import CLASSES, classify      # noqa: E402
 
 NAMES = ("C", "CV", "CQ", "B")
+NEST_TOL = 0.01        # 与 ac_recompute.py 的嵌套容差相同
 
 
 def rel(a, b):
@@ -43,7 +44,10 @@ def analyse(r):
         row["gap"][k] = None if not (b.get("nlp") and b.get("slp")) else (b["nlp"] - b["slp"]) / b["nlp"]      # 正数表示 nlp 的值更大
         row["best_from"][k] = (p.get("from_run") or [None])[0]
     v = row["nlp"]
-    if row["nlp_ok"] and all(v[k] for k in NAMES) and v["C"] > 0:
+    have = all(v[k] is not None for k in NAMES)
+    # 只看 nlp 的四个值是否满足嵌套关系（B ≥ CV ≥ C，B ≥ CQ ≥ C），容差与正式程序相同；不满足的不给事后类别（评审后补，2026-12-01）
+    row["nlp_nesting_ok"] = bool(have and v["B"] >= v["CV"] - NEST_TOL and v["CV"] >= v["C"] - NEST_TOL and v["B"] >= v["CQ"] - NEST_TOL and v["CQ"] >= v["C"] - NEST_TOL)
+    if row["nlp_ok"] and row["nlp_nesting_ok"] and v["C"] > 0:
         row["cls_nlp"] = classify((v["CV"] - v["C"]) / v["C"], (v["CQ"] - v["C"]) / v["C"], (v["B"] - v["C"]) / v["C"])
     else:
         row["cls_nlp"] = None
@@ -74,6 +78,7 @@ def main():
         print("   正式类别：" + "，".join(f"{CLASSES[k]} {formal.get(k, 0)}" for k in CLASSES) + f"；不参加分类 {sum(1 for r in sub if not r['cls_formal'])}")
         print("   只看 nlp：" + "，".join(f"{CLASSES[k]} {nlp.get(k, 0)}" for k in CLASSES) + f"；不满足事后条件 {sum(1 for r in sub if not r['cls_nlp'])}")
         print(f"   已有正式类别的 {sum(formal.values())} 条里，只看 nlp 得到同一类别的 {same} 条")
+        print(f"   只看 nlp 的四个值满足嵌套关系的 {sum(1 for r in sub if r['nlp_nesting_ok'])} 条（共 {len(sub)} 条）")
         src = Counter(r["best_from"][k] for r in sub for k in NAMES)
         print(f"   各问题的最好值出自：{dict(src)}")
     (root / "posthoc.json").write_text(json.dumps(rows, ensure_ascii=False, indent=1, default=float), encoding="utf-8")
