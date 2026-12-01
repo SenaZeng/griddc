@@ -128,6 +128,22 @@ def write_key(path, task_dir, reference: dict, category: str, public: bool, phys
     return key
 
 
+# ---------- 最佳已知可行解：统一在这里刷新 ----------
+def update_best_known(key: dict, dc_mw: float, plan: dict, source: str, method: str = "supplement", trace: dict = None) -> bool:
+    """并列报告用的"最佳已知可行解"只能由更高的方案刷新，并记下每一次刷新的来源。口径固定为：满足名义约束，且经两套校验器合并判定为合规
+    （调用的一方负责先确认这两点）。冻结参考容量（reference_frozen）和题目文件的哈希永远不在这里改动。返回是否刷新了。"""
+    if abs(float(plan.get("dc_mw", float("nan"))) - float(dc_mw)) > 1e-9:
+        raise SystemExit(f"登记的容量 {dc_mw} 与方案里的数据中心功率 {plan.get('dc_mw')} 不一致，拒绝写入")
+    cur = float((key.get("reference_best_known") or key["reference_frozen"])["dc_mw"])
+    cur = max(cur, float(key["reference_frozen"]["dc_mw"]))
+    if not (np.isfinite(dc_mw) and dc_mw > cur + 1e-9):
+        return False
+    key["reference_best_known"] = dict(dc_mw=float(dc_mw), plan=plan, method=method, start=source)
+    # trace：这个方案出自哪里，例如程序的提交号、结果文件的名字和哈希，日后可以追到原始记录
+    key.setdefault("best_known_history", []).append(dict(dc_mw=float(dc_mw), source=source, method=method, replaced_mw=cur, trace=trace or {}))
+    return True
+
+
 # ---------- 冻结时提交到仓库的内容 ----------
 def commitment(public_hashes: dict, holdout_list: list, salt: str) -> dict:
     """公开题：各文件的哈希。保留题：清单加上一个不公开的随机串之后的哈希（日后出示清单和随机串即可证明保留题在试验前已经确定）。

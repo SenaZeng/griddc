@@ -105,3 +105,26 @@ def test_nominal_supplement_can_come_from_a_looser_level(case, monkeypatch):
     assert abs(r["best_known_nominal_mw"] - analytic[0.001]) < 2e-3                               # 按档位顺序算出的名义档结果不事后改
     assert abs(r["best_known_nominal_any_mw"] - analytic[0.0]) < 2e-3 and r["best_known_nominal_any"]["source"][0] == -0.005
 
+
+def test_every_checked_candidate_is_saved_and_used_for_the_supplementary_numbers(case, monkeypatch):
+    """某个初值下的中间结果不是该档最好的，却满足更严的名义约束：它不改变各档的取值，但要进入补充的名义容量，并且全部候选都要存下来。"""
+    d, dual, ref, ref_mw, analytic = case
+    real, calls = FastAC.nlp, {"n": 0}
+
+    def staged(self, x0, margin=0.001, maxiter=300, log=lambda s: None, fix_dc=None):
+        # 替身求解器：求 −0.009 档时，第一次给出的其实是名义档的方案（容量小一些，但满足名义约束），之后才给出真正的 −0.009 档方案；
+        # 名义档和 −0.005 档则一律偏保守地按 +0.001 求。
+        if margin == -0.009:
+            calls["n"] += 1
+            return real(self, x0, margin=0.0 if calls["n"] == 1 else -0.009, maxiter=maxiter, log=log, fix_dc=fix_dc)
+        return real(self, x0, margin=0.001, maxiter=maxiter, log=log, fix_dc=fix_dc)
+    monkeypatch.setattr(FastAC, "nlp", staged)
+    r = B.band(d, dual, ref, ref_mw)
+    assert abs(r["levels"][3]["dc_mw"] - analytic[-0.009]) < 2e-3                                   # −0.009 档取的是它最好的方案
+    assert abs(r["best_known_nominal_mw"] - analytic[0.001]) < 2e-3                                 # 名义档按顺序算出的结果不变
+    assert abs(r["best_known_nominal_any_mw"] - analytic[0.0]) < 2e-3                               # 中间那份满足名义约束的方案没有丢
+    assert r["best_known_nominal_any"]["source"][0] == -0.009
+    n_runs = sum(len(x["history"]) for lv in r["levels"] for x in lv["runs"])
+    assert len(r["candidates"]) == n_runs + 1 and r["candidates"][0]["source"] == ["frozen_reference", None]      # 全部检查过的方案，加参考方案
+    assert all(set(c) >= {"dc_mw", "source", "round", "status", "margin", "plan"} for c in r["candidates"])
+
